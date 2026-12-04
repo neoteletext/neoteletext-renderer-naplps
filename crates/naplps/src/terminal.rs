@@ -27,10 +27,12 @@ use crate::work::{Metered, PaidBy, Work, span};
 
 mod diagnostics;
 mod objects;
+mod reading;
 mod validator;
 
 pub use diagnostics::{Diagnostics, REFUSAL_KINDS, Refusal};
 pub use objects::{Animation, Look, Object, ObjectKind};
+pub use reading::Act;
 pub use validator::Validator;
 
 /// The code sets a G-set may hold (section 4.3).
@@ -271,6 +273,11 @@ pub struct Terminal {
     /// The pixel work the stream may still spend, and has spent (TODO-6844). Lent to the
     /// surface drawn on while a call runs.
     work: Work,
+    /// What the stream's own bytes made the terminal do, while a reading is asked for
+    /// ([`Validator::feed_reading`]): at most one act a byte.
+    acts: Option<Vec<Act>>,
+    /// How deep in macros the byte being read is: 0 for the stream's own.
+    act_depth: usize,
 }
 
 /// What a font or set given in an [`Arc`] holds, counted for a terminal that holds it alone:
@@ -360,6 +367,8 @@ impl Terminal {
             diagnostics: Diagnostics::default(),
             stream_taken: 0,
             work: Work::new(),
+            acts: None,
+            act_depth: 0,
         }
     }
 
@@ -679,6 +688,16 @@ impl Terminal {
         }
     }
 
+    /// Records what the stream's own bytes did, while a reading is asked for.
+    fn act(&mut self, act: Act) {
+        if self.act_depth == 0
+            && !self.in_object
+            && let Some(acts) = &mut self.acts
+        {
+            acts.push(act);
+        }
+    }
+
     fn event(&mut self, event: Event) {
         // An object's macro reports nothing: its bell and its limit are not the stream's.
         if self.events.len() < MAX_EVENTS && !self.in_object {
@@ -688,6 +707,7 @@ impl Terminal {
 
     /// One byte. Returns a macro number to expand.
     fn byte(&mut self, canvas: &mut dyn Surface, byte: u8, depth: usize) -> Option<u8> {
+        self.act_depth = depth;
         // PAR-14: a run of joined letters ends at any byte that is not its next character: a
         // control code, a change of the set in use, a PDI, or any other set's character.
         if !self.joining.held.is_empty() && !self.continues_joining(byte) {
@@ -804,6 +824,7 @@ impl Terminal {
     fn graphic(&mut self, canvas: &mut dyn Surface, set: CharSet, code: u8) -> Option<u8> {
         match set {
             CharSet::Null => {
+                self.act(Act::Character { set, code });
                 self.pass_over();
                 None
             }
@@ -811,6 +832,7 @@ impl Terminal {
                 if code == 0x7F {
                     return None;
                 }
+                self.act(Act::MacroCall(code));
                 if let Some(Recording::Macro { number, execute: true, .. }) = &self.recording
                     && *number == code
                 {
@@ -820,6 +842,7 @@ impl Terminal {
             }
             CharSet::Pdi => {
                 if code < 0x40 {
+                    self.act(Act::Opcode(code));
                     self.backed_over = false;
                     self.settle(canvas);
                     self.flush(canvas);
@@ -836,6 +859,7 @@ impl Terminal {
                 None
             }
             _ => {
+                self.act(Act::Character { set, code });
                 self.flush(canvas);
                 self.character(canvas, set, code);
                 None
@@ -846,6 +870,7 @@ impl Terminal {
     // ----- C0 and C1 ------------------------------------------------------------------------
 
     fn control0(&mut self, canvas: &mut dyn Surface, byte: u8) {
+        self.act(Act::Control0(byte));
         // Section 6.1: these belong to other layers and neither act nor end a PDI.
         if matches!(byte, 0x00..=0x06 | 0x10..=0x17) {
             self.pass_over();
@@ -933,16 +958,27 @@ impl Terminal {
                     self.control1(canvas, byte.wrapping_add(0x40));
                     return None;
                 }
-                0x6E => self.gl = 2,
-                0x6F => self.gl = 3,
-                0x7E | 0x6B => self.gr = 1,
-                0x7D | 0x6C => self.gr = 2,
-                0x7C | 0x6D => self.gr = 3,
+                0x6E | 0x6F => {
+                    self.gl = if byte == 0x6E { 2 } else { 3 };
+                    self.act(Act::LockingShift { left: true, slot: if byte == 0x6E { 2 } else { 3 } });
+                }
+                0x7E | 0x6B => {
+                    self.gr = 1;
+                    self.act(Act::LockingShift { left: false, slot: 1 });
+                }
+                0x7D | 0x6C => {
+                    self.gr = 2;
+                    self.act(Act::LockingShift { left: false, slot: 2 });
+                }
+                0x7C | 0x6D => {
+                    self.gr = 3;
+                    self.act(Act::LockingShift { left: false, slot: 3 });
+                }
                 0x20..=0x2F => {
                     collected.push(byte);
                     self.pending = Pending::Escape(core::mem::take(collected));
                 }
-                _ => {}
+                _ => self.act(Act::OtherEscape),
             }
             return None;
         }
@@ -979,6 +1015,9 @@ impl Terminal {
             && let Some(slot) = self.g_sets.get_mut(target)
         {
             *slot = set;
+            self.act(Act::Designation { slot: u8::try_from(target).unwrap_or(0), set });
+        } else {
+            self.act(Act::OtherEscape);
         }
         None
     }
@@ -995,17 +1034,22 @@ impl Terminal {
             let slot = designating_slot(first);
             (slot, slot.map(|(_, full)| full), further)
         };
-        let Some((slot, _)) = slot else { return };
+        let Some((slot, _)) = slot else {
+            self.act(Act::OtherEscape);
+            return;
+        };
         let set = match (form, teletext::private_set_number(further, final_byte)) {
             (Some(full), Some(number)) => CharSet::Teletext { number, full },
             _ => CharSet::Null,
         };
         if let Some(entry) = self.g_sets.get_mut(slot) {
             *entry = set;
+            self.act(Act::Designation { slot: u8::try_from(slot).unwrap_or(0), set });
         }
     }
 
     fn control1(&mut self, canvas: &mut dyn Surface, code: u8) {
+        self.act(Act::Control1(code));
         self.backed_over = false;
         self.settle(canvas);
         match code {
