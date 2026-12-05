@@ -437,9 +437,9 @@ impl Terminal {
     }
 
     /// The rectangle [`Terminal::compose`] would repaint on `presented` now, or `None` when the
-    /// composed picture is up to date. A caller holding a page to
-    /// [`crate::limits::MAX_ANIMATION_PIXELS_PER_TICK`] reads its area before composing; damage
-    /// left for a later tick merges into one rectangle (ANIM-16).
+    /// composed picture is up to date. A caller pacing its repaints (the browser's repaint meter,
+    /// REQ-7617) reads it before composing; damage left for a later tick merges into one
+    /// rectangle (ANIM-16).
     #[must_use]
     pub fn pending(&self, presented: &Canvas) -> Option<Rect> {
         let whole = presented.whole();

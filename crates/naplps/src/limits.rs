@@ -133,11 +133,6 @@ pub const LAYERS: u8 = 4;
 /// (REQ-7743 item 4: the format's one-byte frame number). The frames are held, and charged to
 /// [`MAX_OBJECT_STATE_BYTES`], at their length. It replaced 16 (DEC-7745).
 pub const MAX_OBJECT_FRAMES: usize = MAX_FRAME_NUMBER as usize + 1;
-/// Pixels repainted for animation in one tick: half of the teletext raster, 120,000, the same as
-/// a teletext page's (ANIM-16, RAS-1). The caller with the clock holds a page to it, by
-/// composing only when `Terminal::pending` is within it or a tick has passed with nothing
-/// painted.
-pub const MAX_ANIMATION_PIXELS_PER_TICK: u64 = RASTER_WIDTH as u64 * RASTER_HEIGHT as u64 / 2;
 /// The highest frame number the animation state holds: the byte it is held in, which the
 /// engine's rule-table `MAX_FRAME` is widened to (TODO-7749; ANIM-6). REQ-7743 item 4. It was 15
 /// (DEC-7745).
@@ -275,6 +270,5 @@ pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
 
 const _: () = assert!(MAX_BITMAP_WIDTH as u32 == u16::BITS);
 const _: () = assert!(MAX_FRAME_NUMBER as usize + 1 == MAX_OBJECT_FRAMES);
-const _: () = assert!(MAX_ANIMATION_PIXELS_PER_TICK == 120_000);
 const _: () = assert!(RECEIVER_CANVAS_PIXELS == 220_800);
 const _: () = assert!(size_of::<crate::Validator>() >= size_of::<crate::Terminal>());

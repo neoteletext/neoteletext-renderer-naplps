@@ -1169,8 +1169,8 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <td>One work unit each, from the compose work of 3,532,800 units; the drawing stops where that does (the 16,384-byte cap was removed on 4 December 2026)</td>
 </tr>
 <tr>
-<td>Pixels repainted for animation in one tick</td>
-<td>120,000, half the raster, held by the caller with the clock</td>
+<td>Repainting for animation</td>
+<td>Paced by the caller's repaint meter (in the browser, REQ-7617); the figure of 120,000 pixels a tick was removed on 4 December 2026 (DEC-7745)</td>
 </tr>
 <tr>
 <td>WAITs played in one generation of a stream</td>
