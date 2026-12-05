@@ -104,8 +104,20 @@ pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
 /// 9.9 nanoseconds, a unit of drawing 23 (text) to 36 (whole-screen fills), so a byte costs
 /// less than one unit and is charged one.
 pub const MACRO_BYTE_WORK: u64 = 1;
-/// Blink processes at once (Dillon, BLINK: at least 16).
-pub const MAX_BLINKS: usize = 32;
+/// The blink processes a colour map of `bits` address bits can run at once: one for each
+/// (blink-from, blink-to) pair of its entries, since defining a process on a pair ends any
+/// earlier one on the same pair (ANSI X3.110-1983 section 5.3.2.7.4; REQ-7743 item 4). 256 for
+/// the 16 entries of 4 bits, 65,536 for the 256 of 8. Table D1 item 5 asks a receiver for
+/// sixteen blink processes at least. It replaced a count of 32, past which a process was dropped
+/// (DEC-7745).
+#[must_use]
+pub const fn blink_pairs(bits: u32) -> usize {
+    let entries = match 1usize.checked_shl(bits) {
+        Some(entries) => entries,
+        None => usize::MAX,
+    };
+    entries.saturating_mul(entries)
+}
 /// Width or height of a canvas.
 pub const MAX_CANVAS_SIDE: u32 = 4096;
 
@@ -212,8 +224,8 @@ pub const MAX_OBJECT_STATE_BYTES: usize = grown_vector_bytes(MAX_OBJECTS, size_o
 /// The memory the reading of a stream holds between calls besides its definitions, at most: a
 /// PDI's operands up to [`MAX_PDI_BYTES`], an escape sequence's bytes, word wrap's word,
 /// the joined letters held back up to [`MAX_JOINING_HELD`], a call's events, the title, the
-/// colour map at its largest with its blink processes up to [`MAX_BLINKS`], and the slots of the
-/// provided sets.
+/// colour map at its largest with every pair of its entries blinking ([`blink_pairs`]), and the
+/// slots of the provided sets.
 pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
     .saturating_add(grown_vector_bytes(crate::terminal::MAX_ESCAPE_BYTES, 1))
     .saturating_add(grown_vector_bytes(crate::terminal::MAX_WORD, size_of::<crate::terminal::WordEntry>()))
@@ -222,7 +234,7 @@ pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
     .saturating_add(held_allocation(MAX_TITLE_BYTES))
     .saturating_add(held_allocation((1 << crate::palette::MAX_BITS) * size_of::<crate::Rgb>()))
     .saturating_add(held_allocation((1 << crate::palette::MAX_BITS) * size_of::<bool>()))
-    .saturating_add(grown_vector_bytes(MAX_BLINKS, size_of::<crate::Blink>()))
+    .saturating_add(grown_vector_bytes(blink_pairs(crate::palette::MAX_BITS), size_of::<crate::Blink>()))
     .saturating_add(held_allocation(crate::TELETEXT_SET_COUNT * size_of::<Option<crate::BitmapSet>>()));
 /// The memory a [`crate::Terminal`] or a [`crate::Validator`] holds between calls, at most,
 /// besides the stroke font and the provided sets its caller gives it, which

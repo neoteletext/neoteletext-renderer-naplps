@@ -1057,7 +1057,9 @@ impl Terminal {
                         self.colour = entry;
                     }
                 }
-                self.palette.blink(self.colour, to, BLINK_START_ON, BLINK_START_OFF, 0);
+                if self.pay_for_blink(canvas) {
+                    self.palette.blink(self.colour, to, BLINK_START_ON, BLINK_START_OFF, 0);
+                }
             }
             0x8F => self.text.size = Point::new(fraction(1, 20), fraction(5, 64)),
             0x95 => self.text.word_wrap = true,
@@ -1400,7 +1402,7 @@ impl Terminal {
                 }
             }
             0x3E => self.select_colour(&mut reader),
-            0x3F => self.blink(&mut reader),
+            0x3F => self.blink(surface, &mut reader),
             _ => {}
         }
     }
@@ -1569,8 +1571,10 @@ impl Terminal {
         }
     }
 
-    /// BLINK (section 5.3.2.7).
-    fn blink(&mut self, reader: &mut Reader<'_>) {
+    /// BLINK (section 5.3.2.7). Each process defined is paid for from the work allowance at
+    /// the processes it looks through for its pair, so that defining every pair's process
+    /// stays linear in what the stream pays (REQ-7743 item 2).
+    fn blink(&mut self, surface: &mut dyn Surface, reader: &mut Reader<'_>) {
         let domain = self.domain;
         if reader.is_empty() {
             self.palette.stop_blinks_from(self.colour);
@@ -1583,9 +1587,19 @@ impl Terminal {
             let on = reader.byte().map_or(0, u32::from);
             let off = reader.byte().map_or(0, u32::from);
             let delay = reader.byte().map_or(0, u32::from);
+            if !self.pay_for_blink(surface) {
+                return;
+            }
             self.palette.blink(current, to, on, off, delay);
             from = self.palette.next_entry(current);
         }
+    }
+
+    /// Pays for defining a blink process: one work unit for each process already running, which
+    /// the palette looks through for one on the same pair, and one for the process itself.
+    fn pay_for_blink(&self, surface: &mut dyn Surface) -> bool {
+        let running = u64::try_from(self.palette.blinks().len()).unwrap_or(u64::MAX);
+        surface.spend(running.saturating_add(1))
     }
 
     /// INCREMENTAL POINT (section 5.3.3.6.3): a bitmap of pels inside the active field.
@@ -2398,7 +2412,8 @@ const SI: u8 = 0x0F;
 const SS2: u8 = 0x19;
 /// See [`ESC`].
 const SS3: u8 = 0x1D;
-/// BLINK START's intervals, which section 6.2 leaves to the implementation: half a second each.
+/// BLINK START's intervals, which section 6.2.8.1 leaves to the implementation ("the on and off
+/// intervals are implementation-dependent"): half a second each (REQ-7743 item 4).
 const BLINK_START_ON: u32 = 5;
 /// See [`BLINK_START_ON`].
 const BLINK_START_OFF: u32 = 5;
