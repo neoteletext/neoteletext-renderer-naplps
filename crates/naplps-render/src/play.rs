@@ -15,9 +15,12 @@ pub const MAX_FRAMES: u32 = 36_000;
 /// The largest script or objects file read.
 /// REQ-7743 item 2: a script or objects file the tool reads.
 pub const MAX_TEXT_BYTES: u64 = 1024 * 1024;
-/// The longest period of a cycle, in ticks (ANIM-6: 1 to 3,600).
-/// REQ-7743 item 4: ANIM-6's period, as the engine states it today.
-const MAX_PERIOD: u32 = 3_600;
+/// The longest period of a cycle, in ticks (ANIM-6).
+/// REQ-7743 item 4: ANIM-6's period, the 16 bits the engine's ANIMATE
+/// record carries it in (TODO-7749 widens the engine to this). A cycle is
+/// held as a few numbers whatever its period, and a period longer than the
+/// run (`MAX_FRAMES`) leaves its first frame shown.
+const MAX_PERIOD: u32 = u16::MAX as u32;
 /// The highest layer (ANIM-12: 0 to 3).
 const MAX_LAYER: u8 = naplps::limits::LAYERS - 1;
 /// The word for "leave the layer as it is" in an `order` operation (ANIM-18).
@@ -145,7 +148,7 @@ fn step(line: &str) -> Result<Step, String> {
             let last = at_most(field::<u8>(&fields, 4, "the last frame")?, MAX_FRAME_NUMBER, "the last frame")?;
             let period = at_most(field::<u32>(&fields, 5, "the period")?, MAX_PERIOD, "the period")?;
             if first > last || period == 0 {
-                return Err("a cycle needs first <= last and a period of 1 to 3,600 ticks".to_owned());
+                return Err(format!("a cycle needs first <= last and a period of 1 to {MAX_PERIOD} ticks"));
             }
             Operation::Cycle { first, last, period, once: flag(&fields, 6, "once")? }
         }
@@ -422,7 +425,7 @@ mod tests {
             "0 order 1 4 0",
             "0 cycle 1 3 2 6",
             "0 cycle 1 0 3 0",
-            "0 cycle 1 0 3 3601",
+            "0 cycle 1 0 3 65536",
             "0 cycle 1 0 256 6",
             "0 move 1 5",
             "0 move 1 5 5 sideways",
@@ -479,6 +482,22 @@ mod tests {
         let once = Cycle { once: true, ..cycle };
         let frames: Vec<(u8, bool)> = (10..20).step_by(3).map(|tick| once.frame(tick)).collect();
         assert_eq!(frames, vec![(2, false), (3, false), (4, true), (4, true)]);
+    }
+
+    #[test]
+    fn a_cycle_may_be_as_long_as_the_engines_period() {
+        // 3,601 is one past the period once held; 65,535 is the most the engine's ANIMATE
+        // record carries (REQ-7743, TODO-7749). At the end of the longest run, the frame each
+        // has reached.
+        for (period, last_frame) in [(3601_u32, 1), (65_535, 0)] {
+            let line = format!("0 cycle 1 0 3 {period}");
+            let operations: Vec<Operation> = script(&line).unwrap().iter().map(|step| step.operation).collect();
+            assert_eq!(operations, [Operation::Cycle { first: 0, last: 3, period, once: false }]);
+            let cycle = Cycle { number: 1, first: 0, last: 3, period, once: false, start: 1 };
+            assert_eq!(cycle.frame(period), (0, false), "{period}");
+            assert_eq!(cycle.frame(period.saturating_add(1)), (1, false), "{period}");
+            assert_eq!(cycle.frame(MAX_FRAMES), (last_frame, false), "{period}");
+        }
     }
 
     #[test]
