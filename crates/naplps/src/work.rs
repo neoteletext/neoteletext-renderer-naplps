@@ -1,9 +1,9 @@
 //! The pixel work allowance that bounds what a stream can cost to draw (TODO-6844, DEC-6851;
 //! renderer parity section 19, threats 2 and 6).
 //!
-//! Eight bytes of NAPLPS can fill the whole screen, and a macro can repeat that up to
-//! [`crate::limits::MAX_PROCESSED_BYTES`] times. Every pixel a drawing routine visits is
-//! therefore paid for, before it is visited, from an allowance that grows with the stream's
+//! Eight bytes of NAPLPS can fill the whole screen, and nested macros can repeat that more
+//! times than the stream has bytes. Every pixel a drawing routine visits, and every byte a
+//! macro expands to ([`crate::limits::MACRO_BYTE_WORK`]), is therefore paid for, before it is visited, from an allowance that grows with the stream's
 //! bytes ([`WORK_PER_BYTE`]) up to [`WORK_CAP`], so the work of drawing a stream is at most
 //! linear in its length. Once a payment is refused the allowance stops for good: drawing ends
 //! there, and the terminal passes over the rest of the stream, in this call and every later

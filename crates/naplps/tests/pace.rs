@@ -14,9 +14,7 @@
     reason = "a test: fixed inputs within range, and failure is a panic"
 )]
 
-use naplps::limits::{
-    MAX_WAIT_HELD_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TENTH_TICKS, WAIT_BUDGET_TICKS,
-};
+use naplps::limits::{MAX_WAIT_HELD_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TENTH_TICKS};
 use naplps::{Canvas, Event, Pace, Player, Rgb, StrokeFont, Terminal};
 
 const SO: u8 = 0x0E;
@@ -186,9 +184,9 @@ fn finish_waits(stream: &[u8]) -> Vec<u32> {
         .collect()
 }
 
-/// The ticks a player plays the WAITs of `tenths`, within the budget (ANIM-20).
+/// The ticks a player plays the WAITs of `tenths`: each whole (ANIM-20).
 fn wait_ticks(tenths: &[u32]) -> u64 {
-    u64::from(tenths.iter().map(|tenths| tenths * TENTH_TICKS).sum::<u32>().min(WAIT_BUDGET_TICKS))
+    u64::from(tenths.iter().map(|tenths| tenths * TENTH_TICKS).sum::<u32>())
 }
 
 /// A three-byte coordinate pair in the default domain: (`x`/256, `y`/256) of the unit screen
@@ -398,19 +396,20 @@ fn the_sample_pages_waits_add_their_time_at_several_paces() {
     }
 }
 
-// ----- 4. The budget of waiting --------------------------------------------------------------
+// ----- 4. Long waiting under a pace ----------------------------------------------------------
 
 #[test]
-fn the_budget_of_waiting_still_caps_the_waits_under_a_pace() {
-    // Twelve WAITs of 63 tenths, 4,536 ticks, past WAIT_BUDGET_TICKS (3,600).
+fn long_waits_play_whole_under_a_pace() {
+    // Twelve WAITs of 63 tenths, 4,536 ticks, past the minute a budget once cut waiting to
+    // (DEC-7745): each plays whole, after the line's time.
     let stream = staged(&[63; 12]);
     let tenths = waits_of(&stream);
     assert_eq!(tenths.iter().sum::<u32>() * TENTH_TICKS, 4536);
     for pace in [LINE_1200, FAST] {
         let mut run = Run::of(&stream, pace);
         let idle = run.drain(20_000);
-        assert_eq!(idle, line_ticks(pace, stream.len()) + u64::from(WAIT_BUDGET_TICKS), "{pace:?}");
-        assert_eq!(run.player.waited_ticks(), WAIT_BUDGET_TICKS);
+        assert_eq!(idle, line_ticks(pace, stream.len()) + 4536, "{pace:?}");
+        assert_eq!(run.player.waited_ticks(), 4536);
         assert!(left(&run) == at_once(&stream), "the picture painted at once");
     }
 }

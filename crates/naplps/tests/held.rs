@@ -14,8 +14,8 @@ mod common;
 use common::{DEF_DRCS, DEF_MACRO, DEF_TEXTURE, END, FILL, FIRST_TEXTURE, POLYGON_FILLED, SO, WAIT, heaviest};
 use naplps::limits::{
     ALLOCATION_OVERHEAD_BYTES, DEFINABLE_CODES, MASK_BYTES, MASK_SIDE, MAX_ALL_MACRO_BYTES, MAX_HELD_BYTES,
-    MAX_LABEL_BYTES, MAX_MACRO_BYTES, MAX_MACRO_DEPTH, MAX_OBJECT_FRAMES, MAX_OBJECTS, MAX_PDI_BYTES, MAX_TITLE_BYTES,
-    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TEXTURE_MASKS,
+    MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, MAX_PDI_BYTES, MAX_TITLE_BYTES, RECEIVER_CANVAS_HEIGHT,
+    RECEIVER_CANVAS_WIDTH, TEXTURE_MASKS, object_state_bytes,
 };
 use naplps::palette::MAX_BITS;
 use std::path::{Path, PathBuf};
@@ -69,6 +69,15 @@ fn largest_object(number: u16) -> Object {
         frames: vec![0x20; MAX_OBJECT_FRAMES],
         label: "l".repeat(MAX_LABEL_BYTES),
     }
+}
+
+/// As many objects of [`largest_object`]'s size as [`MAX_OBJECT_STATE_BYTES`] holds.
+fn largest_objects() -> Vec<Object> {
+    let objects: Vec<Object> = (1..=1000).map(largest_object).collect();
+    let fitting = (1..=objects.len())
+        .take_while(|count| object_state_bytes(objects[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
+        .count();
+    objects[..fitting].to_vec()
 }
 
 #[test]
@@ -194,10 +203,10 @@ fn a_shared_font_and_shared_sets_are_counted_by_their_sharer_not_by_each_validat
 fn objects_and_a_title_raise_a_terminals_figure_by_at_least_their_bytes() {
     let mut terminal = Terminal::new(4);
     let held = terminal.held_bytes();
-    let objects: Vec<Object> = (1..=u16::try_from(MAX_OBJECTS).unwrap()).map(largest_object).collect();
+    let objects = largest_objects();
     terminal.set_objects(&objects).unwrap();
     let raised = terminal.held_bytes() - held;
-    let least = MAX_OBJECTS * (size_of::<Object>() + MAX_OBJECT_FRAMES + MAX_LABEL_BYTES);
+    let least = objects.len() * (size_of::<Object>() + MAX_OBJECT_FRAMES + MAX_LABEL_BYTES);
     assert!(raised >= least, "{raised} raised, {least} allocated");
     let held = terminal.held_bytes();
     terminal.set_title(&"t".repeat(MAX_TITLE_BYTES)).unwrap();
@@ -231,8 +240,7 @@ fn the_heaviest_state_of_a_terminal_stays_within_the_bound_without_what_it_was_g
     // The largest colour map, every object at its largest, a title, every definition, and a
     // call stopped at a WAIT in the deepest of the nested macros, with a macro being defined.
     let mut terminal = Terminal::new(MAX_BITS);
-    let objects: Vec<Object> = (1..=u16::try_from(MAX_OBJECTS).unwrap()).map(largest_object).collect();
-    terminal.set_objects(&objects).unwrap();
+    terminal.set_objects(&largest_objects()).unwrap();
     terminal.set_title(&"t".repeat(MAX_TITLE_BYTES)).unwrap();
     let mut wait = vec![SO];
     wait.extend_from_slice(&WAIT);
@@ -242,10 +250,10 @@ fn the_heaviest_state_of_a_terminal_stays_within_the_bound_without_what_it_was_g
     let (taken, _) = terminal.feed_until_wait(&mut canvas, &stream);
     assert!(taken < stream.len(), "the call stops at the WAIT");
     let held = terminal.held_bytes();
-    let copies = MAX_MACRO_DEPTH * MAX_MACRO_BYTES;
-    let least = MAX_ALL_MACRO_BYTES + (DEFINABLE_CODES + TEXTURE_MASKS) * MASK_ELEMENTS + copies;
+    // The macros being expanded are references to their definitions, not copies (DEC-7745).
+    let least = MAX_ALL_MACRO_BYTES + (DEFINABLE_CODES + TEXTURE_MASKS) * MASK_ELEMENTS;
     println!("the heaviest state makes a terminal hold {held} bytes; the bound is {MAX_HELD_BYTES}");
-    assert!(held >= least, "{held} held, {least} defined and copied");
+    assert!(held >= least, "{held} held, {least} defined");
     assert!(held <= MAX_HELD_BYTES, "{held} held, past the bound {MAX_HELD_BYTES}");
 }
 

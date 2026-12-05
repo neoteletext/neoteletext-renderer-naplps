@@ -7,11 +7,11 @@
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::limits::MAX_BLINKS;
-
 /// Smallest and largest number of colour-map address bits accepted.
+/// REQ-7743 item 4: the colour map's address width (sections 5.3.2.5 and 5.3.2.6).
 pub const MIN_BITS: u32 = 2;
 /// See [`MIN_BITS`]; 8 bits is a 256-entry map.
+/// REQ-7743 item 4, as [`MIN_BITS`].
 pub const MAX_BITS: u32 = 8;
 /// An intensity of one primary.
 const FULL: u32 = 255;
@@ -235,16 +235,16 @@ impl Palette {
     }
 
     /// Starts a blink process, replacing any for the same pair; zero intervals end it instead
-    /// (section 5.3.2.7.4). The start is relative to the most recently defined process.
+    /// (section 5.3.2.7.4). The start is relative to the most recently defined process. Every
+    /// pair may have its process, as the section allows, so the processes are at most
+    /// [`crate::limits::blink_pairs`] of the map's bits, which bounds their memory.
     pub fn blink(&mut self, from: u8, to: u8, on: u32, off: u32, delay: u32) {
         self.blinks.retain(|blink| !(blink.from == from && blink.to == to));
         if on == 0 || off == 0 {
             return;
         }
         let start = self.blinks.last().map_or(0, |last| last.start.saturating_add(delay));
-        if self.blinks.len() < MAX_BLINKS {
-            self.blinks.push(Blink { from, to, on, off, start });
-        }
+        self.blinks.push(Blink { from, to, on, off, start });
     }
 
     /// Ends every blink process changing `from` (BLINK with no data, BLINK STOP).

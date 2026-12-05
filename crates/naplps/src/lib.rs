@@ -88,8 +88,9 @@ pub enum Error {
     CanvasSize,
     /// A font's text is malformed at this line (0: the text is too long).
     Font(usize),
-    /// More objects than [`limits::MAX_OBJECTS`] were given.
-    TooManyObjects,
+    /// The objects given, with their frames, labels and state, would hold more than
+    /// [`limits::MAX_OBJECT_STATE_BYTES`].
+    ObjectsTooLarge,
     /// The object at this index of the set given is not one the `NAPLPS_OBJECTS` record allows,
     /// or repeats an earlier object's number.
     Object(usize),
@@ -115,7 +116,9 @@ impl core::fmt::Display for Error {
             Self::CanvasSize => write!(formatter, "a canvas side must be 1 to {} pixels", limits::MAX_CANVAS_SIDE),
             Self::Font(0) => write!(formatter, "the font is longer than {} bytes", limits::MAX_STROKE_FONT_BYTES),
             Self::Font(line) => write!(formatter, "the font is malformed at line {line}"),
-            Self::TooManyObjects => write!(formatter, "a sub-page has at most {} objects", limits::MAX_OBJECTS),
+            Self::ObjectsTooLarge => {
+                write!(formatter, "a sub-page's objects may hold at most {} bytes", limits::MAX_OBJECT_STATE_BYTES)
+            }
             Self::Object(index) => write!(formatter, "object {index} of the set is not a valid object"),
             Self::Bitmap => write!(
                 formatter,

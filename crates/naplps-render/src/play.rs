@@ -6,14 +6,17 @@
 
 use std::io::Read as _;
 
-use naplps::limits::{MAX_CYCLING_OBJECTS, MAX_FRAME_NUMBER, MAX_OBJECT_FRAMES, MAX_OBJECTS};
+use naplps::limits::{MAX_FRAME_NUMBER, MAX_OBJECT_FRAMES};
 use naplps::{Animation, Look, Object, ObjectKind, Terminal};
 
 /// The most ticks `--frames` plays (ANIM-18: 1 to 36,000, ten minutes).
+/// REQ-7743 item 2: the images the tool writes, ten minutes at 60 ticks a second (ANIM-18).
 pub const MAX_FRAMES: u32 = 36_000;
 /// The largest script or objects file read.
+/// REQ-7743 item 2: a script or objects file the tool reads.
 pub const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 /// The longest period of a cycle, in ticks (ANIM-6: 1 to 3,600).
+/// REQ-7743 item 4: ANIM-6's period, as the engine states it today.
 const MAX_PERIOD: u32 = 3_600;
 /// The highest layer (ANIM-12: 0 to 3).
 const MAX_LAYER: u8 = naplps::limits::LAYERS - 1;
@@ -253,16 +256,14 @@ fn object(line: &str) -> Result<Object, String> {
 ///
 /// # Errors
 ///
-/// A line is malformed; the message names the line.
+/// A line is malformed; the message names the line. How many objects a sub-page may have is
+/// the terminal's to say, by the bytes they hold ([`naplps::Terminal::set_objects`]).
 pub fn objects(text: &str) -> Result<Vec<Object>, String> {
     let mut objects = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
-        }
-        if objects.len() >= MAX_OBJECTS {
-            return Err(format!("more than {MAX_OBJECTS} objects"));
         }
         objects.push(object(line).map_err(|error| format!("objects line {}: {error}", index.saturating_add(1)))?);
     }
@@ -301,8 +302,9 @@ impl Cycle {
 #[derive(Default)]
 pub struct Animator {
     cycles: Vec<Cycle>,
-    /// Operations that did nothing: a target that does not exist, or a cycle beyond
-    /// [`MAX_CYCLING_OBJECTS`] (ANIM-6, ANIM-14: "does nothing and is counted").
+    /// Operations that did nothing: a target that does not exist (ANIM-6: "does nothing and is
+    /// counted"). Any number of objects may cycle: the receiver paces their repainting by its
+    /// repaint meter (REQ-7617, ANIM-16; DEC-7745).
     pub ignored: u32,
 }
 
@@ -335,10 +337,6 @@ impl Animator {
             }
             Operation::Cycle { first, last, period, once } => {
                 self.cycles.retain(|cycle| cycle.number != number);
-                if self.cycles.len() >= MAX_CYCLING_OBJECTS {
-                    self.ignored = self.ignored.saturating_add(1);
-                    return;
-                }
                 self.cycles.push(Cycle { number, first, last, period, once, start: tick.saturating_add(1) });
             }
             Operation::StopCycle => self.cycles.retain(|cycle| cycle.number != number),
@@ -420,12 +418,12 @@ mod tests {
     fn a_script_refuses_what_anim_6_does_not_allow() {
         for line in [
             "0 look 1 4",
-            "0 frame 1 16",
+            "0 frame 1 256",
             "0 order 1 4 0",
             "0 cycle 1 3 2 6",
             "0 cycle 1 0 3 0",
             "0 cycle 1 0 3 3601",
-            "0 cycle 1 0 16 6",
+            "0 cycle 1 0 256 6",
             "0 move 1 5",
             "0 move 1 5 5 sideways",
             "0 show 0",
@@ -439,6 +437,37 @@ mod tests {
             assert!(script(line).is_err(), "{line:?} must be refused");
         }
         assert!(script("5 show 1\n4 show 1\n").unwrap_err().contains("line 2"), "ticks ascend");
+    }
+
+    #[test]
+    fn a_frame_is_the_byte_the_state_holds() {
+        // ANIM-6's frame number is one byte (DEC-7745): frames 16 to 255 are read.
+        let steps = script("0 frame 1 255\n1 cycle 1 16 255 6\n").unwrap();
+        let operations: Vec<Operation> = steps.iter().map(|step| step.operation).collect();
+        assert_eq!(
+            operations,
+            vec![Operation::Frame(255), Operation::Cycle { first: 16, last: 255, period: 6, once: false }]
+        );
+    }
+
+    #[test]
+    fn every_object_may_cycle_at_once() {
+        // Seventeen cycles, one past the 16 a count once allowed: the receiver paces their
+        // repainting by its repaint meter (REQ-7617, ANIM-16; DEC-7745).
+        let lines: Vec<String> = (1..=17).map(|number| format!("macro {number} 1 0 0 0 8 8 0 0 20,21,22,23")).collect();
+        let text = lines.join("\n");
+        let mut terminal = Terminal::new(4);
+        terminal.set_objects(&objects(&text).unwrap()).unwrap();
+        let mut animator = Animator::default();
+        let cycle = Operation::Cycle { first: 0, last: 3, period: 1, once: false };
+        for number in 1..=17 {
+            animator.apply(&mut terminal, 0, &Step { tick: 0, number, operation: cycle });
+        }
+        animator.tick(&mut terminal, 3);
+        assert_eq!(animator.ignored, 0);
+        for number in 1..=17 {
+            assert_eq!(terminal.animation(number).and_then(|state| state.frame), Some(2), "{number}");
+        }
     }
 
     #[test]

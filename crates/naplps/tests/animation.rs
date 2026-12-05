@@ -10,8 +10,8 @@
 )]
 
 use naplps::limits::{
-    DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_OBJECT_FRAMES, MAX_OBJECTS, RASTER_HEIGHT, RASTER_WIDTH,
-    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH,
+    DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
+    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, object_state_bytes,
 };
 use naplps::{Animation, Canvas, Error, Look, Object, ObjectKind, Rect, Terminal, dot_scale, raster_dot};
 
@@ -376,12 +376,13 @@ fn an_objects_macro_calls_other_macros_and_an_undefined_macro_draws_nothing() {
 }
 
 #[test]
-fn an_objects_drawing_stops_at_its_byte_limit() {
-    // ANIM-11, ANIM-16: MAX_OBJECT_BYTES processed, macro expansion counted. Macro 2/1 calls
-    // 2/2 sixty times, 2/2 calls 2/3 sixty times and 2/3 calls 2/4 sixty times: 216,000 calls,
-    // within the stream's limit and far beyond an object's; the rectangle follows the calls.
+fn an_objects_drawing_stops_at_its_compose_work() {
+    // ANIM-11, TODO-6844, DEC-7745: every byte an object's macro expands to is paid from the
+    // compose work, MAX_COMPOSE_WORK. Macro 2/1 calls 2/2 sixty times, 2/2 calls 2/3 sixty times,
+    // 2/3 calls 2/4 sixty times and 2/4 calls 2/5 sixty times: 12,960,000 calls, far past what
+    // a composing pays for; the rectangle follows the calls.
     let mut stream = vec![];
-    for code in 0x21..0x24u8 {
+    for code in 0x21..0x25u8 {
         let mut body = vec![ESC, 0x2E, 0x20, 0x7A];
         for _ in 0..60 {
             body.extend([SS2, code + 1]);
@@ -391,17 +392,69 @@ fn an_objects_drawing_stops_at_its_byte_limit() {
         }
         stream.extend(define(code, &body));
     }
-    stream.extend(define(0x24, &[0x00]));
+    stream.extend(define(0x25, &[0x00]));
     let mut page = Page::new(&stream);
     page.terminal.set_objects(&[macro_object(1, 0x21, 10, 10)]).unwrap();
     page.compose();
     assert_eq!(count(&page.presented, 3), 0, "the object's drawing stopped before the rectangle");
-    // The stream's own limit and events are untouched by an object's: called in the stream,
-    // the same macro reaches its rectangle and reports nothing.
-    let events = page.terminal.feed(&mut page.background, &[ESC, 0x2E, 0x20, 0x7A, SS2, 0x21]);
-    let finished = page.terminal.finish(&mut page.background);
-    assert_eq!((events, finished), (Vec::new(), Vec::new()));
-    assert!(count(&page.background, 3) > 0);
+    assert!(page.terminal.compose_work().1, "stopped at the compose work");
+}
+
+#[test]
+fn an_object_whose_macro_runs_20000_bytes_is_drawn_whole() {
+    // DEC-7745: no count of an object's bytes, only its compose work. Macro 2/1 calls 2/2 sixty
+    // times, each call running 340 bytes that draw nothing: 20,400 bytes expanded before the
+    // rectangle, past the 16,384 an object once processed, and well within MAX_COMPOSE_WORK.
+    let mut body = vec![ESC, 0x2E, 0x20, 0x7A];
+    for _ in 0..60 {
+        body.extend([SS2, 0x22]);
+    }
+    body.extend(rectangle(3, 0, 0, 32, 16));
+    let mut stream = define(0x21, &body);
+    stream.extend(define(0x22, &[0x00; 340]));
+    let mut page = Page::new(&stream);
+    page.terminal.set_objects(&[macro_object(1, 0x21, 10, 10)]).unwrap();
+    page.compose();
+    assert!(count(&page.presented, 3) > 0, "the rectangle after the calls is drawn");
+    assert!(!page.terminal.compose_work().1, "within the compose work");
+}
+
+/// The most objects of [`macro_object`]'s size that [`MAX_OBJECT_STATE_BYTES`] holds.
+fn most_objects_that_fit() -> usize {
+    let objects: Vec<Object> = (1..=1000).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    (1..=objects.len())
+        .take_while(|count| object_state_bytes(objects[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
+        .count()
+}
+
+#[test]
+fn an_object_of_seventeen_frames_shows_its_seventeenth() {
+    // DEC-7745: the frames are as many as the one-byte frame number names, 256, not 16; the
+    // animation state's frame 16 is taken.
+    let mut object = macro_object(1, 0x20, 0, 0);
+    object.frames = (0x20..0x31).collect();
+    assert_eq!(object.frames.len(), 17);
+    let mut terminal = Terminal::new(4);
+    assert_eq!(terminal.set_objects(&[object.clone()]), Ok(()));
+    assert!(terminal.set_animation(1, Animation { frame: Some(16), ..Animation::default() }));
+    assert_eq!(terminal.animation(1).and_then(|state| state.frame), Some(16));
+    // The longest list a frame number can name, and one more refused.
+    object.frames = vec![0x20; MAX_OBJECT_FRAMES];
+    assert_eq!(terminal.set_objects(&[object.clone()]), Ok(()));
+    object.frames.push(0x20);
+    assert_eq!(terminal.set_objects(&[object]), Err(Error::Object(0)));
+}
+
+#[test]
+fn sixty_five_small_objects_are_accepted() {
+    // One past the 64 a count once allowed (DEC-7745): 65 objects of one frame fit the bytes.
+    let objects: Vec<Object> = (1..=65).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    let mut terminal = Terminal::new(4);
+    assert_eq!(terminal.set_objects(&objects), Ok(()));
+    assert_eq!(terminal.objects().len(), 65);
+    for number in 1..=65 {
+        assert!(terminal.set_animation(number, Animation { shown: Some(false), ..Animation::default() }), "{number}");
+    }
 }
 
 #[test]
@@ -437,11 +490,14 @@ fn set_objects_refuses_what_the_record_does_not_allow() {
     assert_eq!(other(&|object| object.cover = 1), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.hover = 0x80), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.kind = ObjectKind::Region), Err(Error::Object(1)), "a region has no frames");
-    let many: Vec<Object> = (1..=MAX_OBJECTS as u16 + 1).map(|number| macro_object(number, 0x20, 0, 0)).collect();
-    assert_eq!(terminal.set_objects(&many), Err(Error::TooManyObjects));
-    assert_eq!(terminal.set_objects(&many[..MAX_OBJECTS]), Ok(()));
-    assert_eq!(terminal.set_objects(&many), Err(Error::TooManyObjects));
-    assert_eq!(terminal.objects().len(), MAX_OBJECTS, "a refused set changes nothing");
+    // DEC-7745: objects are bounded by the bytes they hold, MAX_OBJECT_STATE_BYTES, not by a
+    // count; a set past it is refused whole, and a refused set changes nothing.
+    let fitting = most_objects_that_fit();
+    let many: Vec<Object> = (1..=fitting as u16 + 1).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    assert_eq!(terminal.set_objects(&many), Err(Error::ObjectsTooLarge));
+    assert_eq!(terminal.set_objects(&many[..fitting]), Ok(()));
+    assert_eq!(terminal.set_objects(&many), Err(Error::ObjectsTooLarge));
+    assert_eq!(terminal.objects().len(), fitting, "a refused set changes nothing");
 }
 
 #[test]
@@ -455,7 +511,7 @@ fn replacing_the_objects_forgets_their_animation_state() {
     assert_eq!(page.terminal.animation(1), Some(moved));
     assert!(!page.terminal.set_animation(7, moved), "a target that does not exist");
     assert!(!page.terminal.set_animation(1, Animation { layer: Some(4), ..moved }));
-    assert!(!page.terminal.set_animation(1, Animation { frame: Some(16), ..moved }));
+    assert!(page.terminal.set_animation(1, Animation { frame: Some(255), ..moved }), "every frame the byte holds");
     page.terminal.set_objects(&objects).unwrap();
     assert_eq!(page.terminal.animation(1), None);
     page.compose();

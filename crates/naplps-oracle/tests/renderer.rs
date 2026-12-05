@@ -124,10 +124,10 @@ fn every_page_of_the_collection_renders_within_its_budget() {
     for path in &pages {
         let page = std::fs::read(path).unwrap();
         let (_, events) = render(&page, &font);
-        if events.contains(&Event::LimitReached) {
+        if events.contains(&Event::WorkLimitReached) {
             limited.push(path.display().to_string());
         }
     }
     println!("{} pages rendered in {} ms", pages.len(), start.elapsed().as_millis());
-    assert!(limited.is_empty(), "pages stopped at the processing limit: {limited:?}");
+    assert!(limited.is_empty(), "pages stopped at the work limit: {limited:?}");
 }

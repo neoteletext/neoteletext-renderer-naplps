@@ -209,3 +209,18 @@ fn joined_forms_survive_word_wrap() {
     let canvas = draw(&text);
     assert_eq!(forms(&canvas, 3), [Some(Final), Some(Medial), Some(Initial)]);
 }
+
+/// A letter carries its combining marks however many a run of them is, up to the Unicode
+/// Stream-Safe Text Format's 30 (UAX #15 section 13): twenty marks between two behs, past the
+/// fifteen a guessed bound once held, and the letters still join across them (DEC-7745).
+#[test]
+fn a_letter_and_twenty_marks_are_one_run() {
+    let mut letters = vec![BEH];
+    letters.extend([MARK; 20]);
+    letters.push(BEH);
+    let canvas = draw(&codes(&letters));
+    let mut expected = vec![Some(Final)];
+    expected.extend([Some(Isolated); 20]);
+    expected.push(Some(Initial));
+    assert_eq!(forms(&canvas, 22), expected);
+}

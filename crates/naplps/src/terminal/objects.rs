@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use super::{FIRST_CODE, Terminal};
 use crate::Error;
 use crate::limits::{
-    LAYERS, MAX_ANIMATED_OBJECTS, MAX_COMPOSE_WORK, MAX_FRAME_NUMBER, MAX_LABEL_BYTES, MAX_OBJECT_BYTES,
-    MAX_OBJECT_FRAMES, MAX_OBJECTS, RASTER_HEIGHT, RASTER_WIDTH,
+    LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
+    object_state_bytes,
 };
 use crate::surface::{Canvas, Rect, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
@@ -105,7 +105,7 @@ pub struct Object {
     pub pressed: u8,
     /// The alternative look's macro code, or 0 for none.
     pub alternative: u8,
-    /// A macro object: 1 to 16 macro codes, one a frame. A region: none.
+    /// A macro object: 1 to [`MAX_OBJECT_FRAMES`] macro codes, one a frame. A region: none.
     pub frames: Vec<u8>,
     /// What a screen reader says for the object (DEC-6638 item 6, row 6.1): plain text of at
     /// most [`MAX_LABEL_BYTES`] bytes, or empty for none. The renderer never draws it; the
@@ -265,12 +265,13 @@ impl Terminal {
     ///
     /// # Errors
     ///
-    /// [`Error::TooManyObjects`] above [`MAX_OBJECTS`]; [`Error::Object`] with the index of the
+    /// [`Error::ObjectsTooLarge`] when the set would hold more than [`MAX_OBJECT_STATE_BYTES`];
+    /// [`Error::Object`] with the index of the
     /// first object the record's format does not allow, or that repeats a number. Nothing is
     /// changed then: a set is taken whole or refused whole (ANIM-16).
     pub fn set_objects(&mut self, objects: &[Object]) -> Result<(), Error> {
-        if objects.len() > MAX_OBJECTS {
-            return Err(Error::TooManyObjects);
+        if object_state_bytes(objects.iter()) > MAX_OBJECT_STATE_BYTES {
+            return Err(Error::ObjectsTooLarge);
         }
         for (index, object) in objects.iter().enumerate() {
             let repeated = objects.iter().take(index).any(|earlier| earlier.number == object.number);
@@ -280,8 +281,10 @@ impl Terminal {
         }
         self.damage_every_object();
         self.scene.objects = objects.to_vec();
-        self.scene.animations.clear();
-        self.scene.pointer.clear();
+        // Made anew, not cleared, so that no room kept from a larger set is held beyond what
+        // the new set's bytes were checked against.
+        self.scene.animations = Vec::new();
+        self.scene.pointer = Vec::new();
         self.damage_every_object();
         Ok(())
     }
@@ -297,7 +300,8 @@ impl Terminal {
     /// # Errors
     ///
     /// [`Error::Object`] with index 0 when `object` is not one the `NAPLPS_OBJECTS` record
-    /// allows; [`Error::TooManyObjects`] when it would be a new object beyond [`MAX_OBJECTS`].
+    /// allows; [`Error::ObjectsTooLarge`] when the objects would then hold more than
+    /// [`MAX_OBJECT_STATE_BYTES`].
     /// Nothing is changed then.
     pub fn replace_object(&mut self, mut object: Object) -> Result<(), Error> {
         if !is_valid(&object) {
@@ -308,12 +312,14 @@ impl Terminal {
         object.frames.shrink_to_fit();
         object.label.shrink_to_fit();
         let number = object.number;
+        let others = self.scene.objects.iter().filter(|existing| existing.number != number);
+        if object_state_bytes(others.chain(core::iter::once(&object))) > MAX_OBJECT_STATE_BYTES {
+            return Err(Error::ObjectsTooLarge);
+        }
         let before = self.placed_by_number(number);
-        let count = self.scene.objects.len();
         match self.scene.objects.iter_mut().find(|existing| existing.number == number) {
             Some(existing) => *existing = object,
-            None if count < MAX_OBJECTS => self.scene.objects.push(object),
-            None => return Err(Error::TooManyObjects),
+            None => self.scene.objects.push(object),
         }
         self.scene.animations.retain(|(of, _)| *of != number);
         self.scene.pointer.retain(|(of, _)| *of != number);
@@ -328,21 +334,21 @@ impl Terminal {
     }
 
     /// Sets the whole animation state of object `number` (ANIM-6). Returns false, changing
-    /// nothing, when there is no such object or the state names a layer above 3 or a frame
-    /// above 15.
+    /// nothing, when there is no such object or the state names a layer above 3.
     pub fn set_animation(&mut self, number: u16, animation: Animation) -> bool {
-        let in_range = animation.layer.is_none_or(|layer| layer < LAYERS)
-            && animation.frame.is_none_or(|frame| frame <= MAX_FRAME_NUMBER);
+        // Every frame number the state's byte holds is one (MAX_FRAME_NUMBER); a frame past an
+        // object's last shows its last (ANIM-14).
+        let in_range = animation.layer.is_none_or(|layer| layer < LAYERS);
         if !in_range || self.object(number).is_none() {
             return false;
         }
         let before = self.placed_by_number(number);
+        // States are only of objects that exist, one each, so their memory is counted in the
+        // objects' (`MAX_OBJECT_STATE_BYTES`).
         if let Some((_, slot)) = self.scene.animations.iter_mut().find(|(of, _)| *of == number) {
             *slot = animation;
-        } else if self.scene.animations.len() < MAX_ANIMATED_OBJECTS {
-            self.scene.animations.push((number, animation));
         } else {
-            return false;
+            self.scene.animations.push((number, animation));
         }
         self.damage_change(before, number);
         true
@@ -431,9 +437,9 @@ impl Terminal {
     }
 
     /// The rectangle [`Terminal::compose`] would repaint on `presented` now, or `None` when the
-    /// composed picture is up to date. A caller holding a page to
-    /// [`crate::limits::MAX_ANIMATION_PIXELS_PER_TICK`] reads its area before composing; damage
-    /// left for a later tick merges into one rectangle (ANIM-16).
+    /// composed picture is up to date. A caller pacing its repaints (the browser's repaint meter,
+    /// REQ-7617) reads it before composing; damage left for a later tick merges into one
+    /// rectangle (ANIM-16).
     #[must_use]
     pub fn pending(&self, presented: &Canvas) -> Option<Rect> {
         let whole = presented.whole();
@@ -533,14 +539,16 @@ impl Terminal {
     /// characters, textures, font and colour map and changing none of them. Its drawing is
     /// paid for from `work`.
     fn draw_macro(&mut self, window: &mut Window<'_>, code: u8, work: &mut Work) {
-        let Some(Some(body)) = self.macros.get(usize::from(code.wrapping_sub(FIRST_CODE))) else { return };
-        let body = body.clone();
+        let index = code.wrapping_sub(FIRST_CODE);
+        let Some(Some(_)) = self.macros.get(usize::from(index)) else { return };
         let mut state = Self::new(self.palette.bits());
         state.in_object = true;
         self.exchange_definitions(&mut state);
-        state.frames.push((body, 0));
+        state.frames.push((index, 0));
         state.work = *work;
-        state.run(window, &[], MAX_OBJECT_BYTES, false);
+        // Every byte the macro expands to is paid from `work` with its drawing
+        // (`MACRO_BYTE_WORK`), so the compose work bounds it (DEC-7745).
+        state.run(window, &[], false);
         state.end(window);
         *work = state.work;
         self.exchange_definitions(&mut state);

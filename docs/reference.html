@@ -897,7 +897,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <p>An entry is the operand's <strong>most significant bits</strong>: with one byte and a 16-entry map, entry e is <code>40 + 4e</code>. Entry 7 is <code>5C</code>; entry 12 is <code>70</code>.</p>
 <h3 id="blink-3f">BLINK <code>3F</code></h3>
 <p>Groups of four operands, repeating: a single value naming the <strong>blink-to</strong> entry, then three fixed bytes: the ON interval, the OFF interval and a start delay, in tenths of a second.</p>
-<p>The selected entry shows the blink-to entry's colour for the ON interval, then its own for the OFF interval, repeatedly. A second group applies to the next entry (in the reversed counting above), and so on. The delay is measured from the start of the most recently defined blink. Intervals of zero, or a BLINK with no operands, end blinking of the selected entry. Blinks are applied in the order defined, so one blink can take the colour another has just produced. <strong>Here:</strong> up to 32 blinks at once. A blink changes the colour map only, never a pixel: <code>Palette::at</code> gives the map at a time, and <code>Player::colours</code> the map at the tick reached.</p>
+<p>The selected entry shows the blink-to entry's colour for the ON interval, then its own for the OFF interval, repeatedly. A second group applies to the next entry (in the reversed counting above), and so on. The delay is measured from the start of the most recently defined blink. Intervals of zero, or a BLINK with no operands, end blinking of the selected entry. Blinks are applied in the order defined, so one blink can take the colour another has just produced. <strong>Here:</strong> one blink for each pair of entries, as section 5.3.2.7.4 allows (256 at 16 entries), each paid one work unit for each blink running. A blink changes the colour map only, never a pixel: <code>Palette::at</code> gives the map at a time, and <code>Player::colours</code> the map at the tick reached.</p>
 <h2 id="colour">Colour</h2>
 <p>The picture is stored as <strong>colour-map entry numbers</strong>. The map has 2^n entries; 16 is the classic size and this renderer's default (<code>--palette-bits 4</code>), up to 256.</p>
 <h3 id="the-default-colour-map">The default colour map</h3>
@@ -1070,7 +1070,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <li>RESET byte 2 b5 deletes all macros.</li>
 </ul>
 <p>These are <strong>local</strong> macros: they replay bytes into the renderer and can do nothing a page could not do by sending those bytes itself. Their purpose is size: a symbol drawn many times costs its bytes once. <a href="#c1-controls">DEFT MACRO</a>, the transmit macro, is different and is not supported: see its entry.</p>
-<p><strong>Here:</strong> a body may be 4096 bytes and all bodies together 65,536; nesting stops at 16 levels; and processing stops, with <code>Event::LimitReached</code>, after 4,000,000 bytes have been processed in one call, expansion included.</p>
+<p><strong>Here:</strong> all bodies together may be 65,536 bytes, and one body as much of that as the others leave; nesting stops at 16 levels; and each byte a macro expands to is paid one work unit from the stream's allowance, so that expansion stops, with <code>Event::WorkLimitReached</code>, where the allowance does, however the stream is divided into calls (the cap of 4,000,000 bytes processed in each call was removed on 4 December 2026, DEC-7745).</p>
 <h2 id="drcs">DRCS</h2>
 <p><code>DEF DRCS</code>, a code byte <code>20</code>-<code>7F</code>, drawing, <code>END</code>. While the definition is open, every PDI and character draws into the character's bitmap instead of the display.</p>
 <ul>
@@ -1117,12 +1117,8 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <td>4096</td>
 </tr>
 <tr>
-<td>One macro</td>
-<td>4096 bytes</td>
-</tr>
-<tr>
-<td>All macros</td>
-<td>65,536 bytes</td>
+<td>All macros, and so one macro</td>
+<td>65,536 bytes together; a definition is refused whole when the rest leave it no room (the 4,096-byte bound on one macro was removed on 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Macro nesting</td>
@@ -1130,15 +1126,15 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>An object's label, a picture's title</td>
-<td>64 bytes of UTF-8 each, no control character</td>
+<td>255 bytes of UTF-8 each, the record's one-byte length (64 before 4 December 2026, DEC-7745), no control character</td>
 </tr>
 <tr>
-<td>Bytes processed in one call, with expansion</td>
-<td>4,000,000</td>
+<td>Bytes a macro expands to</td>
+<td>One work unit each, from the stream's allowance (no count of bytes processed since 4 December 2026)</td>
 </tr>
 <tr>
 <td>Blinks at once</td>
-<td>32</td>
+<td>One for each (blink-from, blink-to) pair of the colour map's entries, as section 5.3.2.7.4 allows: 256 at 16 entries; each paid one work unit for each process running (the count of 32 was removed on 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>DRCS or pattern bitmap</td>
@@ -1158,27 +1154,27 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>Objects of a sub-page, and objects holding animation state</td>
-<td>64</td>
+<td>As many as 21,088 bytes hold, the objects with their frames, labels, states and looks (<code>MAX_OBJECT_STATE_BYTES</code>): 96 small objects; past it the set is refused whole with <code>Error::ObjectsTooLarge</code> (the count of 64 was removed on 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Frames of one object</td>
-<td>16</td>
+<td>256, as many as the one-byte frame number names (16 before 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Objects cycling at once</td>
-<td>16, held by the caller that plays cycles</td>
+<td>Any; the caller with the clock paces their repainting by its repaint meter (the count of 16 was removed on 4 December 2026)</td>
 </tr>
 <tr>
 <td>Bytes processed in drawing one object, with expansion</td>
-<td>16,384; the object's drawing stops there</td>
+<td>One work unit each, from the compose work of 3,532,800 units; the drawing stops where that does (the 16,384-byte cap was removed on 4 December 2026)</td>
 </tr>
 <tr>
-<td>Pixels repainted for animation in one tick</td>
-<td>120,000, half the raster, held by the caller with the clock</td>
+<td>Repainting for animation</td>
+<td>Paced by the caller's repaint meter (in the browser, REQ-7617); the figure of 120,000 pixels a tick was removed on 4 December 2026 (DEC-7745)</td>
 </tr>
 <tr>
 <td>WAITs played in one generation of a stream</td>
-<td>3,600 ticks, one minute; later WAITs pass at once</td>
+<td>Each whole, however long they are together (the one-minute budget was removed on 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Bytes held while a WAIT is played</td>
@@ -1314,7 +1310,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td><code>frame &lt;n&gt; &lt;f&gt;</code></td>
-<td>Show frame f, 0 to 15, and stop a cycle.</td>
+<td>Show frame f, 0 to 255, and stop a cycle.</td>
 </tr>
 <tr>
 <td><code>cycle &lt;n&gt; &lt;first&gt; &lt;last&gt; &lt;period&gt; [once]</code></td>
@@ -1346,7 +1342,7 @@ events.extend(terminal.finish(&amp;mut canvas));          // runs a PDI still wa
 let colours = terminal.palette().at(0);               // the colour map, blinks applied at a time
 // canvas.pixels() are colour-map entries, row by row from the top; colours[entry] is its RGB.
 </code></pre>
-<p><code>feed</code> returns <code>Event::Wait(tenths)</code>, <code>Event::Bell</code> and <code>Event::LimitReached</code> in the order they occurred. The library does no input or output, has no clock and uses no floating point; it is <code>no_std</code>.</p>
+<p><code>feed</code> returns <code>Event::Wait(tenths)</code>, <code>Event::Bell</code> and <code>Event::WorkLimitReached</code> in the order they occurred. The library does no input or output, has no clock and uses no floating point; it is <code>no_std</code>.</p>
 <p><code>terminal.take_damage()</code> gives the rectangle of pixels changed since it was last called, or nothing: a caller repaints only that.</p>
 <h2 id="objects-and-animation">Objects and animation</h2>
 <p>NAPLPS keeps no scene: a page's bytes draw on the picture and are forgotten. The one thing a page names and keeps is a macro. NeoTeletext adds numbered <strong>objects</strong> over the picture, each drawn by a macro of the page, which the receiver can move, show, hide, reorder and step through frames without any byte of the page being sent or drawn again. Objects are not NAPLPS: no byte of a page defines one. A channel sends them beside the page, and every page stays a conforming NAPLPS page.</p>
@@ -1385,7 +1381,7 @@ let colours = terminal.palette().at(0);               // the colour map, blinks 
 </tr>
 <tr>
 <td>frames</td>
-<td>a macro object: 1 to 16 macro codes, <code>20</code> to <code>7F</code>; frame 0 is shown at first</td>
+<td>a macro object: 1 to 256 macro codes, <code>20</code> to <code>7F</code>; frame 0 is shown at first</td>
 </tr>
 <tr>
 <td>cover</td>
@@ -1397,12 +1393,12 @@ let colours = terminal.palette().at(0);               // the colour map, blinks 
 </tr>
 <tr>
 <td>label</td>
-<td>what a screen reader says for the object: plain text (no control character) of at most 64 bytes, or none. Never drawn. The library carries it; the <code>NAPLPS_OBJECTS</code> record does not carry it yet.</td>
+<td>what a screen reader says for the object: plain text (no control character) of at most 255 bytes, or none. Never drawn. The library carries it; the <code>NAPLPS_OBJECTS</code> record does not carry it yet.</td>
 </tr>
 </tbody>
 </table>
 <p><strong>A macro object</strong> is drawn by running its frame's macro as the page last defined it, in a fresh state: the power-up state, with the primary set in GL, so a macro that draws begins with SO. Everything it draws is moved by (x - origin x, y - origin y) and cut to the object's rectangle. So a macro that draws a figure in the bottom left 48 by 60 dots of the display area, with origin (0, 420), appears with that corner of the display at the object's (x, y).</p>
-<p>Inside an object's macro these do nothing: SET COLOR's change of a colour-map entry (in colour mode 0 the nearest existing entry is used), BLINK, BLINK START and STOP, WAIT, RESET, and DEF MACRO, DEFP MACRO, DEFT MACRO, DEF DRCS and DEF TEXTURE (a definition's bytes are read and dropped). Calling other macros, text, DRCS characters and fill patterns work as on the page. A scroll brings in blanks, because an object cannot read the picture. A macro that is not defined draws nothing. Drawing stops after 16,384 bytes processed.</p>
+<p>Inside an object's macro these do nothing: SET COLOR's change of a colour-map entry (in colour mode 0 the nearest existing entry is used), BLINK, BLINK START and STOP, WAIT, RESET, and DEF MACRO, DEFP MACRO, DEFT MACRO, DEF DRCS and DEF TEXTURE (a definition's bytes are read and dropped). Calling other macros, text, DRCS characters and fill patterns work as on the page. A scroll brings in blanks, because an object cannot read the picture. A macro that is not defined draws nothing. Drawing stops where the compose work, which pays for the bytes expanded as well as the pixels, runs out.</p>
 <p><strong>A region</strong> shown changes nothing; hidden, its rectangle is filled with its cover. It makes part of an ordinary page something a pointer can pick and a channel can cover. A region with a look draws that look's macro while the look is in force, moved to the region's corner.</p>
 <h3 id="layers-and-order">Layers and order</h3>
 <p>A page has four layers. Layer 0 is the page's own picture. Objects are drawn over it in order of layer, then order, then number, each over the last. The page's picture is kept apart from the picture shown, so moving an object repaints only the rectangle it left and the rectangle it reaches, by copying the page's pixels and drawing again the objects that reach into them.</p>
@@ -1444,7 +1440,7 @@ let colours = player.colours(&amp;terminal);             // the colour map, blin
 </tr>
 <tr>
 <td><code>set_title(text)</code>, <code>title()</code></td>
-<td>The picture's title for page lists, plain text of at most 64 bytes; empty removes it. Never drawn. NAPLPS has no command that carries text without drawing it, so the title comes beside the stream, as objects do.</td>
+<td>The picture's title for page lists, plain text of at most 255 bytes; empty removes it. Never drawn. NAPLPS has no command that carries text without drawing it, so the title comes beside the stream, as objects do.</td>
 </tr>
 <tr>
 <td><code>diagnostics()</code></td>
@@ -1517,7 +1513,7 @@ let colours = player.colours(&amp;terminal);             // the colour map, blin
 <pre><code>macro  &lt;number&gt; &lt;layer&gt; &lt;order&gt; &lt;x&gt; &lt;y&gt; &lt;width&gt; &lt;height&gt; &lt;origin x&gt; &lt;origin y&gt; &lt;frames&gt; [options]
 region &lt;number&gt; &lt;layer&gt; &lt;order&gt; &lt;x&gt; &lt;y&gt; &lt;width&gt; &lt;height&gt; &lt;cover&gt; [options]
 </code></pre>
-<p><code>&lt;frames&gt;</code> is the frames' macro codes in hexadecimal with commas between, such as <code>20,21,22,23</code>. The options are <code>hidden</code>, <code>detectable</code>, <code>hover=&lt;code&gt;</code>, <code>pressed=&lt;code&gt;</code>, <code>alternative=&lt;code&gt;</code> and, last because it takes the rest of the line, <code>label=&lt;text&gt;</code>: what a screen reader says for the object, plain text of at most 64 bytes, never drawn. A four-frame sprite cycling every 6 ticks while it moves right:</p>
+<p><code>&lt;frames&gt;</code> is the frames' macro codes in hexadecimal with commas between, such as <code>20,21,22,23</code>. The options are <code>hidden</code>, <code>detectable</code>, <code>hover=&lt;code&gt;</code>, <code>pressed=&lt;code&gt;</code>, <code>alternative=&lt;code&gt;</code> and, last because it takes the rest of the line, <code>label=&lt;text&gt;</code>: what a screen reader says for the object, plain text of at most 255 bytes, never drawn. A four-frame sprite cycling every 6 ticks while it moves right:</p>
 <pre><code>$ cat objects.txt
 macro 1 2 0 300 200 64 64 0 416 20,21,22,23
 $ cat script.txt

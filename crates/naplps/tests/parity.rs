@@ -11,8 +11,8 @@
 )]
 
 use naplps::limits::{
-    DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_LABEL_BYTES, MAX_OBJECTS, MAX_TITLE_BYTES, RECEIVER_CANVAS_HEIGHT,
-    RECEIVER_CANVAS_WIDTH,
+    DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_LABEL_BYTES, MAX_OBJECT_STATE_BYTES, MAX_TITLE_BYTES,
+    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, object_state_bytes,
 };
 use naplps::{Animation, Canvas, Error, Object, ObjectKind, Terminal};
 
@@ -133,6 +133,25 @@ fn a_label_too_long_or_with_a_control_character_is_refused_with_its_set() {
     assert_eq!(terminal.set_objects(&[macro_object(3, 0x20, 0, 0, "Prochaine séquence, 次へ")]), Ok(()));
 }
 
+#[test]
+fn a_label_and_a_title_of_200_bytes_of_utf8_are_kept_and_of_256_refused() {
+    // DEC-7745: 255 bytes, the one-byte length of the NAPLPS_OBJECTS record's label and title
+    // fields (ANIM-11), not the 64 borrowed from a sound's label.
+    let (mut terminal, ..) = page();
+    let two_hundred = "\u{e9}".repeat(100);
+    assert_eq!(two_hundred.len(), 200);
+    assert_eq!(terminal.set_objects(&[macro_object(1, 0x20, 0, 0, &two_hundred)]), Ok(()));
+    assert_eq!(terminal.object(1).unwrap().label, two_hundred);
+    assert_eq!(terminal.set_title(&two_hundred), Ok(()));
+    assert_eq!(terminal.title(), Some(two_hundred.as_str()));
+    let longest = "a".repeat(255);
+    assert_eq!(terminal.set_objects(&[macro_object(1, 0x20, 0, 0, &longest)]), Ok(()));
+    assert_eq!(terminal.set_title(&longest), Ok(()));
+    let too_long = "\u{e9}".repeat(128);
+    assert_eq!(terminal.set_objects(&[macro_object(1, 0x20, 0, 0, &too_long)]), Err(Error::Object(0)));
+    assert_eq!(terminal.set_title(&too_long), Err(Error::Title));
+}
+
 // ----- The title (REQ for DEC-6638 item 3, row 2.8) ----------------------------------------------
 
 #[test]
@@ -197,14 +216,20 @@ fn replacing_one_object_redraws_it_and_leaves_the_others_and_their_state() {
 }
 
 #[test]
-fn replacing_an_absent_object_adds_it_within_the_limit() {
+fn replacing_an_absent_object_adds_it_within_the_bytes_objects_may_hold() {
+    // DEC-7745: an added object is refused when the objects would hold more than
+    // MAX_OBJECT_STATE_BYTES, not past a count.
     let (mut terminal, ..) = page();
-    let many: Vec<Object> = (1..=MAX_OBJECTS as u16).map(|number| macro_object(number, 0x20, 0, 0, "")).collect();
-    terminal.set_objects(&many[..MAX_OBJECTS - 1]).unwrap();
-    assert_eq!(terminal.replace_object(many[MAX_OBJECTS - 1].clone()), Ok(()));
-    assert_eq!(terminal.objects().len(), MAX_OBJECTS);
-    let one_more = macro_object(MAX_OBJECTS as u16 + 1, 0x20, 0, 0, "");
-    assert_eq!(terminal.replace_object(one_more), Err(Error::TooManyObjects));
+    let many: Vec<Object> = (1..=1000).map(|number| macro_object(number, 0x20, 0, 0, "")).collect();
+    let fitting = (1..=many.len())
+        .take_while(|count| object_state_bytes(many[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
+        .count();
+    assert!(fitting > 64, "{fitting}");
+    terminal.set_objects(&many[..fitting - 1]).unwrap();
+    assert_eq!(terminal.replace_object(many[fitting - 1].clone()), Ok(()));
+    assert_eq!(terminal.objects().len(), fitting);
+    assert_eq!(terminal.replace_object(many[fitting].clone()), Err(Error::ObjectsTooLarge));
+    assert_eq!(terminal.objects().len(), fitting);
     // A definition the record does not allow is refused and nothing changes.
     let mut bad = macro_object(1, 0x20, 0, 0, "");
     bad.layer = 0;

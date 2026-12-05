@@ -7,7 +7,7 @@
     reason = "a test: fixed inputs within range, and failure is a panic"
 )]
 
-use naplps::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS, WAIT_BUDGET_TICKS};
+use naplps::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS};
 use naplps::{Canvas, Event, Player, Terminal};
 
 const SO: u8 = 0x0E;
@@ -119,11 +119,13 @@ fn with_delays_off_no_wait_delays_anything() {
 }
 
 #[test]
-fn waits_are_played_for_at_most_the_budget() {
-    // ANIM-20: WAIT_BUDGET_TICKS in a generation; after that each WAIT passes without delay.
+fn waits_are_played_whole_however_long_they_are_together() {
+    // ANIM-20, as DEC-7745 leaves it: a stream waits as long as its WAITs say. Twenty WAITs of
+    // 60 tenths, 7,200 ticks, twice the minute the budget once cut waiting to (REQ-7743: a WAIT
+    // spends no processor, and the bytes it holds are bounded by MAX_WAIT_HELD_BYTES).
     let mut stream = Vec::new();
-    for _ in 0..12 {
-        stream.extend(two_scenes(63)); // 63 tenths: 378 ticks each, 4,536 in all
+    for _ in 0..20 {
+        stream.extend(two_scenes(60)); // 60 tenths: 360 ticks each, 7,200 in all
     }
     let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
     let mut terminal = Terminal::new(4);
@@ -133,9 +135,9 @@ fn waits_are_played_for_at_most_the_budget() {
     while player.waiting_ticks() > 0 {
         let _ = player.advance(&mut terminal, &mut canvas, 1);
         ticks += 1;
-        assert!(ticks <= WAIT_BUDGET_TICKS, "more waiting than the budget");
+        assert!(ticks <= 7200, "more waiting than the WAITs say");
     }
-    assert_eq!((ticks, player.waited_ticks(), player.held_bytes()), (WAIT_BUDGET_TICKS, WAIT_BUDGET_TICKS, 0));
+    assert_eq!((ticks, player.waited_ticks(), player.held_bytes()), (7200, 7200, 0));
 }
 
 #[test]
@@ -204,4 +206,52 @@ fn a_blink_of_five_on_and_five_off_changes_the_palette_every_thirty_ticks() {
     }
     assert_eq!(seen, vec![other, own, other, own]);
     assert_eq!(terminal.take_damage(), None, "blinking repaints no pixel");
+}
+
+#[test]
+fn every_colour_pair_may_blink_at_once() {
+    // Section 5.3.2.7.4: one blink process for each (blink-from, blink-to) pair, a new one on a
+    // pair replacing the old. 33 processes on distinct pairs, one past the 32 a count once
+    // allowed, all run (REQ-7743 item 4; DEC-7745): each `from` entry shows its `to` entry's
+    // colour in its ON interval.
+    let mut palette = naplps::Palette::new(4);
+    for entry in 0..16u8 {
+        palette.set(entry, [entry * 16, 0, 0]);
+    }
+    // Entries 0 to 10 blink to 11, 12 and 13, which do not blink, so no process feeds another.
+    let pairs: Vec<(u8, u8)> = (0..33u8).map(|index| (index % 11, 11 + index / 11)).collect();
+    let distinct: std::collections::BTreeSet<(u8, u8)> = pairs.iter().copied().collect();
+    assert_eq!(distinct.len(), 33);
+    for &(from, to) in &pairs {
+        palette.blink(from, to, 5, 5, 0);
+    }
+    assert_eq!(palette.blinks().len(), 33);
+    let last = palette.blinks().last().map(|blink| (blink.from, blink.to));
+    assert_eq!(last, Some(pairs[32]), "the 33rd process is kept");
+    // At tenth 0 every process is ON: each blinking entry shows a blink-to entry's colour.
+    let shown = palette.at(0);
+    let targets = [[11 * 16, 0, 0], [12 * 16, 0, 0], [13 * 16, 0, 0]];
+    for from in 0..11u8 {
+        assert!(targets.contains(&shown[usize::from(from)]), "entry {from} blinks: {:?}", shown[usize::from(from)]);
+    }
+}
+
+#[test]
+fn defining_blink_processes_is_paid_for_at_the_processes_running() {
+    // With no count of processes, each definition looks through those running for its pair:
+    // it is paid one work unit for each, and one for itself, so that defining every pair's
+    // process stays within what the stream pays for (REQ-7743 item 2). Ten processes, from
+    // entries 0 to 9 by BLINK's implicit repetition (section 5.3.2.7.5), cost 1 + 2 + ... + 10.
+    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut terminal = Terminal::new(4);
+    let _ = terminal.feed(&mut canvas, &[&[SO][..], &select(0)].concat());
+    let before = terminal.work_spent();
+    let mut blink = vec![0x3F];
+    for _ in 0..10 {
+        blink.extend([0x40 | (15 << 2), 0x45, 0x45, 0x40]); // to entry 15, on and off 5, no delay
+    }
+    let _ = terminal.feed(&mut canvas, &blink);
+    let _ = terminal.finish(&mut canvas);
+    assert_eq!(terminal.palette().blinks().len(), 10);
+    assert_eq!(terminal.work_spent() - before, 55);
 }
