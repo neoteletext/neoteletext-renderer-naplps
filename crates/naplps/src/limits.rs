@@ -3,22 +3,39 @@
 //! macro loops).
 
 /// Macros that may be expanding inside one another at once.
+/// REQ-7743 items 4 and 2: section 5.5 leaves infinite loops to the application ("It is
+/// essential that the application layer assume responsibility for infinite loops"), and this
+/// is that guard. A level holds a reference and a position, 16 bytes ([`MAX_MACRO_CALL_BYTES`]),
+/// and what expansion costs is paid from the work allowance ([`MACRO_BYTE_WORK`]), so the
+/// figure, the VT340 manual's macrograph nesting, is not set by memory; it is not measured.
 pub const MAX_MACRO_DEPTH: usize = 16;
 /// Bytes all macro definitions together may hold.
+/// REQ-7743 item 2: the memory of every definition, counted in [`MAX_DEFINITION_BYTES`]; 21
+/// times the reference total of Table D1 item 11 ("total storage of macro definitions and
+/// DRCS characters shall not require more than 3 kilobytes (3072 bytes)"), which a period page
+/// kept to.
 pub const MAX_ALL_MACRO_BYTES: usize = 65_536;
 /// Data bytes one PDI may carry; more are dropped (section 5.3.1: the standard sets no limit,
 /// but a polygon of 4096 vertices at 8 bytes each fits).
+/// REQ-7743 item 2: the operand buffer, derived from [`MAX_VERTICES`].
 pub const MAX_PDI_BYTES: usize = 32_768;
 /// Vertices of one polygon, scribble or arc spline (the standard asks for at least 256).
+/// REQ-7743 item 2: vertex memory within [`MAX_PDI_BYTES`]. Table D1 item 4: "The limit on
+/// the number of vertices in a polygon and in a spline shall be 256"; this is above the
+/// format's.
 pub const MAX_VERTICES: usize = 4096;
 /// Pixels on the longer side of the one-bit bitmap a DRCS character or fill mask is drawn into
 /// (section 5.6 leaves the resolution to the implementation).
+/// REQ-7743 item 2: 16 KiB a bitmap, [`MASK_BYTES`], for each of 101 in
+/// [`MAX_DEFINITION_BYTES`]; Table D1 item 8 asks only for the resolution under the field.
 pub const MASK_SIDE: u32 = 128;
 /// Pixels across one glyph of a bitmap character set (REQ-6668): room for the engine's 12-pixel
 /// cell with margin, and the width of a `u16` row.
+/// REQ-7743 item 2: the caller's glyph data, one `u16` a row (asserted below).
 pub const MAX_BITMAP_WIDTH: u8 = 16;
 /// Pixel rows of one glyph of a bitmap character set (REQ-6668): room for the engine's 20-line
 /// cell with margin.
+/// REQ-7743 item 2: the caller's glyph data.
 pub const MAX_BITMAP_HEIGHT: u8 = 32;
 /// Codes held back for joining (renderer parity PAR-14): one letter of a joined set waiting for
 /// the letter after it, and the transparent codes (combining marks) after it. 31: a letter and
@@ -31,21 +48,28 @@ pub const MAX_JOINING_HELD: usize = 31;
 /// bound the crate already had, 256 KiB, is kept: the repository's one font,
 /// `fonts/neoteletext.strokes`, is 8,971 bytes, and the specification gives 1,048,576 only for
 /// a crate that had no bound.
+/// REQ-7743 item 2: a file the viewer loads, 29 times the one font.
 pub const MAX_STROKE_FONT_BYTES: usize = 262_144;
 /// The width of NeoTeletext's teletext raster, every coordinate NeoTeletext defines on a NAPLPS
 /// page being one of its dots (DEC-6853 item 1, `docs/naplps-raster.md` RAS-1): 40 columns of 12
 /// dots, the engine's `PAGE_WIDTH`.
+/// REQ-7743 item 4: NeoTeletext's own NAPLPS raster (DEC-6853, RAS-1); X3.110 leaves the
+/// physical resolution to the receiver (Table D1 item 10).
 pub const RASTER_WIDTH: u32 = 480;
 /// The height of the teletext raster: 25 rows of 20 lines, the engine's `PAGE_HEIGHT` (RAS-1).
+/// REQ-7743 item 4, as [`RASTER_WIDTH`].
 pub const RASTER_HEIGHT: u32 = 500;
 /// The lines of one teletext row on the raster: the Noto cell's height (DEC-6857 item 3).
+/// REQ-7743 item 4, as [`RASTER_WIDTH`].
 pub const RASTER_ROW_LINES: u32 = 20;
 /// The raster line a NAPLPS display area starts on: the top of teletext row 1 (DEC-6857 item 1,
 /// REQ-5819 version 2). Rows 0 and 24 are the teletext page's own, wholly outside the picture.
+/// REQ-7743 item 4, as [`RASTER_WIDTH`].
 pub const DISPLAY_FIRST_LINE: u32 = 20;
 /// The raster lines a NAPLPS display area takes, lines 20 to 479: teletext rows 1 to 23
 /// (DEC-6857 item 1). Every formula of the mapping is written in this and
 /// [`DISPLAY_FIRST_LINE`], so that a change of the display area is a change of these two alone.
+/// REQ-7743 item 4, as [`RASTER_WIDTH`].
 pub const DISPLAY_LINES: u32 = 460;
 const _: () = assert!(DISPLAY_FIRST_LINE + DISPLAY_LINES <= RASTER_HEIGHT);
 const _: () =
@@ -54,12 +78,15 @@ const _: () = assert!(RASTER_HEIGHT.is_multiple_of(RASTER_ROW_LINES));
 /// The width of the canvas a receiver draws a NAPLPS picture on: the display area's
 /// [`RASTER_WIDTH`] (REQ-5819, DEC-6857, RAS-1). A [`crate::Validator`] counts drawing work on a
 /// canvas of this size, so that it stops where the receiver's terminal stops (PAR-15).
+/// REQ-7743 item 4, derived from the raster.
 pub const RECEIVER_CANVAS_WIDTH: u32 = RASTER_WIDTH;
 /// The height of the receiver's canvas: the display area's [`DISPLAY_LINES`], placed at raster
 /// line [`DISPLAY_FIRST_LINE`].
+/// REQ-7743 item 4, derived from the raster.
 pub const RECEIVER_CANVAS_HEIGHT: u32 = DISPLAY_LINES;
 /// The pixels of [`RECEIVER_CANVAS_WIDTH`] by [`RECEIVER_CANVAS_HEIGHT`]: one whole-screen
 /// fill's work on the receiver's canvas.
+/// Not a bound: the unit the work figures are stated in.
 pub const RECEIVER_CANVAS_PIXELS: u64 = RECEIVER_CANVAS_WIDTH as u64 * RECEIVER_CANVAS_HEIGHT as u64;
 /// Work units a stream earns with each of its bytes (TODO-6844, DEC-6851). A work unit is one
 /// pixel a drawing routine visits on the canvas drawn on, or one pel stamped, one edge crossed
@@ -69,6 +96,7 @@ pub const RECEIVER_CANVAS_PIXELS: u64 = RECEIVER_CANVAS_WIDTH as u64 * RECEIVER_
 /// Measured on 19 November 2026 on the receiver's canvas of the time, 480 by 462, whole pages of
 /// the NAPLPS corpus average at most 553 units a byte, so their drawing is paid for mostly from
 /// [`WORK_CAP`].
+/// REQ-7743 item 2: the processor time a stream may ask for, linear in its bytes.
 pub const WORK_PER_BYTE: u64 = 16;
 /// Work units a stream may save up, and its allowance at the start (TODO-6844, DEC-6851): 128
 /// whole-screen fills of the receiver's canvas of 480 by 460, 28,262,400 units. Measured again
@@ -87,6 +115,10 @@ pub const WORK_PER_BYTE: u64 = 16;
 /// --double` draws on, is drawn on the receiver's dots and spends exactly what the receiver's
 /// canvas spends ([`crate::dot_scale`]); a canvas of another size larger than the receiver's
 /// spends more for the same figures and reaches the allowance sooner.
+/// REQ-7743 item 2, measured against the corpus (above). On oldvga (Intel Core i3-4130,
+/// `x86_64` Linux, release build, 5 December 2026) whole-screen fills to this allowance take
+/// 1.0 second, the dearest drawing a unit there (36 nanoseconds); text takes 23 nanoseconds a
+/// unit.
 pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// Work units one [`crate::Terminal::compose`] may spend drawing its objects' macros and
 /// covers, all together (TODO-6844, DEC-6851): 16 whole-screen fills of the receiver's
@@ -95,13 +127,15 @@ pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// repaint of the picture is one screen; this leaves each of 64 objects a quarter
 /// of a screen besides, while 64 objects whose macros each fill the screen many times over can
 /// no longer make one composing take seconds.
+/// REQ-7743 item 2, measured (above). At oldvga's 23 to 36 nanoseconds a unit (5 December
+/// 2026) it is a composing of at most about 127 milliseconds there.
 pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
 /// Work units each byte a macro expands to costs, paid from the stream's allowance (or, in an
 /// object's macro, from [`MAX_COMPOSE_WORK`]) before the byte is processed: what bounds macro
 /// expansion, which 16 levels of nesting would otherwise make exponential in the stream's
 /// length, the same whatever calls the stream comes in (REQ-7743 item 2: processor time,
 /// measured as work; DEC-7745). It replaced a cap of 4,000,000 bytes processed in each call,
-/// which a stream fed in more calls multiplied. Measured on 4 December 2026 on oldvga (Intel
+/// which a stream fed in more calls multiplied. Measured on 5 December 2026 on oldvga (Intel
 /// Core i3-4130, `x86_64` Linux, a release build): a byte of expansion that draws nothing takes
 /// 9.9 nanoseconds, a unit of drawing 23 (text) to 36 (whole-screen fills), so a byte costs
 /// less than one unit and is charged one.
@@ -121,12 +155,14 @@ pub const fn blink_pairs(bits: u32) -> usize {
     entries.saturating_mul(entries)
 }
 /// Width or height of a canvas.
+/// REQ-7743 item 2: the caller's canvas memory; it binds no author.
 pub const MAX_CANVAS_SIDE: u32 = 4096;
 
 // ----- Animation (neoteletext-common docs/animation.md, ANIM-16 and ANIM-20) ---------------------
 
 /// Layers of a page, drawn in this order: 0 the background (the stream's picture), 1 the scene,
 /// 2 the sprites, 3 the overlay (ANIM-12).
+/// REQ-7743 item 4: NeoTeletext's own picture format, ANIM-12.
 pub const LAYERS: u8 = 4;
 /// Frames of one object (ANIM-14): as many as the one-byte frame number of the animation state
 /// can name, [`MAX_FRAME_NUMBER`] + 1, so that no frame is held that can never be shown
@@ -139,9 +175,14 @@ pub const MAX_OBJECT_FRAMES: usize = MAX_FRAME_NUMBER as usize + 1;
 pub const MAX_FRAME_NUMBER: u8 = u8::MAX;
 /// Ticks of the presentation clock in a tenth of a second, the unit of WAIT and BLINK intervals
 /// (ANSI X3.110-1983 sections 5.3.2.8 and 5.3.2.7; ANIM-1: 60 ticks a second).
+/// Not a bound: the unit of WAIT and BLINK intervals in ticks.
 pub const TENTH_TICKS: u32 = 6;
 /// Bytes held while a WAIT is played or a pace holds a stream back; when more arrive the wait
 /// and the pace end at once (ANIM-20; DEC-7031 item 3, which gives the pace no bound of its own).
+/// REQ-7743 item 2: memory held while a WAIT or a pace holds a stream back; past it the wait
+/// ends and nothing is refused. The figure of the other picture renderer's `MAX_REPLAY_HELD_BYTES`, which
+/// a receiver linking both asserts equal: 256 KiB, a quarter of the largest page `naplps-render`
+/// reads (`MAX_PAGE_BYTES`), not measured beyond that.
 pub const MAX_WAIT_HELD_BYTES: usize = 262_144;
 
 // ----- Text a picture carries and never draws (DEC-6638 items 3 and 6) ---------------------------
@@ -161,9 +202,11 @@ pub const MAX_TITLE_BYTES: usize = u8::MAX as usize;
 /// What the allocator adds to one allocation, at most, beyond the bytes asked for: glibc's
 /// malloc keeps an 8-byte header and rounds a chunk up to 16 bytes (up to 23 more), and macOS's
 /// rounds to 16; 32 covers both. The figure the `regis` renderer counts by (DEC-6850).
+/// REQ-7743 item 2, part of the memory derivations.
 pub const ALLOCATION_OVERHEAD_BYTES: usize = 32;
 /// The fewest elements a vector makes room for when it first grows: the standard library's
 /// least non-zero capacity is 8 for one-byte elements, 4 up to 1 KiB and 1 beyond.
+/// Not a bound: a fact of the standard library, used by the derivations.
 const LEAST_VECTOR_CAPACITY: usize = 8;
 
 /// The memory one allocation of `bytes` holds, at most.
@@ -190,16 +233,21 @@ const fn grown_vector_bytes(limit: usize, element: usize) -> usize {
 
 /// Macro names and DRCS characters a stream can define: 2/0 to 7/15 (ANSI X3.110-1983 sections
 /// 6.2.2 and 6.2.3).
+/// REQ-7743 item 4: section 5.5, "Up to 96 macros", and section 5.6, 96 DRCS characters
+/// (Table D1 item 8).
 pub const DEFINABLE_CODES: usize = 96;
 /// Texture masks a stream can define: patterns A to D (section 6.2.4).
+/// REQ-7743 item 4: section 6.2.4.
 pub const TEXTURE_MASKS: usize = 4;
 /// The memory one DRCS character or texture mask holds, at most: a one-byte element for each
 /// pixel of a bitmap of [`MASK_SIDE`] on its longer side.
+/// REQ-7743 item 2, derived from [`MASK_SIDE`].
 pub const MASK_BYTES: usize = held_allocation((MASK_SIDE as usize).saturating_mul(MASK_SIDE as usize));
 /// The memory a stream's definitions hold, at most: every macro byte [`MAX_ALL_MACRO_BYTES`]
 /// allows, each macro's body kept at its length; a macro being defined, grown up to
 /// [`MAX_ALL_MACRO_BYTES`], since no one definition may hold more; the [`DEFINABLE_CODES`] DRCS characters and [`TEXTURE_MASKS`] textures and
 /// one bitmap being defined, each [`MASK_BYTES`]; and the slots that name them.
+/// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
 pub const MAX_DEFINITION_BYTES: usize = MAX_ALL_MACRO_BYTES
     .saturating_add(DEFINABLE_CODES * ALLOCATION_OVERHEAD_BYTES)
     .saturating_add(grown_vector_bytes(MAX_ALL_MACRO_BYTES, 1))
@@ -209,6 +257,7 @@ pub const MAX_DEFINITION_BYTES: usize = MAX_ALL_MACRO_BYTES
 /// The memory the macros being expanded hold between calls, at most (a stream stopped at a WAIT
 /// inside a macro): a reference to a definition and a position for each of [`MAX_MACRO_DEPTH`]
 /// levels; the bodies are the definitions', counted once in [`MAX_DEFINITION_BYTES`].
+/// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
 pub const MAX_MACRO_CALL_BYTES: usize = grown_vector_bytes(MAX_MACRO_DEPTH, size_of::<(u8, usize)>());
 /// The memory a terminal's objects and their state may hold (ANIM-6, ANIM-11): the objects,
 /// each with its frames and label at their length, and their animation states and pointer
@@ -247,6 +296,7 @@ pub fn object_state_bytes<'a>(objects: impl Iterator<Item = &'a crate::Object>) 
 /// the joined letters held back up to [`MAX_JOINING_HELD`], a call's events, the title, the
 /// colour map at its largest with every pair of its entries blinking ([`blink_pairs`]), and the
 /// slots of the provided sets.
+/// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
 pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
     .saturating_add(grown_vector_bytes(crate::terminal::MAX_ESCAPE_BYTES, 1))
     .saturating_add(grown_vector_bytes(crate::terminal::MAX_WORD, size_of::<crate::terminal::WordEntry>()))
@@ -263,6 +313,7 @@ pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
 /// own structure, [`MAX_DEFINITION_BYTES`], [`MAX_MACRO_CALL_BYTES`], [`MAX_OBJECT_STATE_BYTES`]
 /// and [`MAX_READING_STATE_BYTES`]: 1,971,304 bytes on a 64-bit target. A server counts each reader
 /// at [`crate::Validator::held_bytes`], or at this figure without asking (TODO-6854).
+/// REQ-7743 item 2: the memory bound itself, derived above.
 pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
     .saturating_add(MAX_DEFINITION_BYTES)
     .saturating_add(MAX_MACRO_CALL_BYTES)

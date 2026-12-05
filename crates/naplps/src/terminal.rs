@@ -291,11 +291,14 @@ const ARC_COUNT_BYTES: usize = 2 * size_of::<usize>();
 
 /// The intermediate bytes an escape sequence collects before its final byte (ISO 2022's
 /// designations take at most three).
+/// REQ-7743 item 4: section 4.3's code-extension sequences.
 pub(crate) const MAX_ESCAPE_BYTES: usize = 3;
 /// One character of word wrap's buffered word, with the form it is drawn in.
 pub(crate) type WordEntry = (CharSet, u8, JoinForm);
 
 /// Most events kept from one call.
+/// REQ-7743 item 2: the per-call event buffer, counted in
+/// `limits::MAX_READING_STATE_BYTES`; past it events are dropped, never processing.
 pub(crate) const MAX_EVENTS: usize = 4096;
 /// The WAIT command's fixed-format byte (section 5.3.2.8.2: 1011100 in bits 7 to 1).
 const WAIT_FORMAT: u8 = 0x5C;
@@ -2418,7 +2421,9 @@ const BLINK_START_ON: u32 = 5;
 /// See [`BLINK_START_ON`].
 const BLINK_START_OFF: u32 = 5;
 /// Characters REPEAT TO EOL may draw.
+/// REQ-7743 item 2: a loop bound above what any line holds ([`MAX_WORD`], asserted).
 const MAX_REPEAT_TO_END: usize = 1024;
+const _: () = assert!(MAX_REPEAT_TO_END >= MAX_WORD);
 
 /// A one-bit bitmap of [`MASK_SIDE`] pixels on the longer side with the shape of `size`, and its
 /// scale: the longer side is one unit (Dillon, DEF DRCS).
@@ -2474,6 +2479,7 @@ const DELETE: u8 = 0x7F;
 /// The longest word word wrap buffers: a word as long as the longest possible line (section
 /// 6.2.7.11: a character that makes a word as long as a line ends it). 80 columns of SMALL TEXT
 /// at proportional spacing's narrowest step (two eighths of a field) is 320 characters.
+/// REQ-7743 items 4 and 2: section 6.2.7.11, the longest line.
 pub(crate) const MAX_WORD: usize = 320;
 
 /// Whether a character is a non-spacing accent: the supplementary set's 4/0 to 4/15 (section 5.2).

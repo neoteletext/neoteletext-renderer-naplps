@@ -21,10 +21,13 @@ use crate::Error;
 use crate::limits::MAX_STROKE_FONT_BYTES;
 
 /// Grid columns: x runs 0 to 6.
+/// REQ-7743 item 4: NeoTeletext's stroke-font file format (PAR-35).
 pub const GRID_WIDTH: u8 = 7;
 /// Grid rows: y runs 0 to 9.
+/// REQ-7743 item 4, as [`GRID_WIDTH`].
 pub const GRID_HEIGHT: u8 = 10;
 /// Segments one glyph may have.
+/// REQ-7743 item 2: a file the viewer loads; a glyph's segments.
 pub const MAX_SEGMENTS: usize = 64;
 /// Positions in a 94-character set: 2/1 to 7/14.
 const POSITIONS: usize = 94;

@@ -39,8 +39,10 @@ pub(crate) const CELL_WIDTH: u8 = 12;
 pub(crate) const CELL_HEIGHT: u8 = 20;
 /// The largest list or font file read: four megabytes, far beyond the engine's (the list is
 /// 127 kilobytes, the largest font 157).
+/// REQ-7743 item 2: a font or table file of the engine's checkout the tool reads.
 const MAX_FILE_BYTES: u64 = 4 * 1024 * 1024;
 /// Characters one BDF file may hold: the engine's REQ-FNT-002 allows 1,024.
+/// REQ-7743 item 2: the characters of a font file the tool reads.
 const MAX_BDF_CHARACTERS: usize = 1024;
 /// The bits of a BDF row of a 12-pixel glyph: two bytes, the leftmost pixel the top bit.
 const BDF_ROW_BITS: u32 = 16;

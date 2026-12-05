@@ -73,10 +73,14 @@ mod play;
 mod teletext_sets;
 
 /// The largest page file read: a megabyte, far beyond the largest page known (40,876 bytes).
+/// REQ-7743 item 2: the author's own tool reading an untrusted file; the largest page known is
+/// 40,876 bytes.
 const MAX_PAGE_BYTES: u64 = 1024 * 1024;
 /// A 16-entry colour map, as PP3's VGA mode.
+/// Not a bound: the tool's default, the browser's 16 entries.
 pub(crate) const DEFAULT_PALETTE_BITS: u32 = 4;
 /// The widest border drawn: as wide as the largest canvas.
+/// REQ-7743 item 2: the tool's output size.
 const MAX_BORDER: u32 = 4096;
 /// The oracle's page preamble (neoteletext-renderer-naplps `naplps-oracle`, `PAGE_PREAMBLE`): ESC % A,
 /// CAN, ESC 2/2 4/6, ESC 4/5 (END), NSR to row 0 column 0, SO, RESET 7F 7F.

@@ -10,10 +10,13 @@ use naplps::limits::{MAX_FRAME_NUMBER, MAX_OBJECT_FRAMES};
 use naplps::{Animation, Look, Object, ObjectKind, Terminal};
 
 /// The most ticks `--frames` plays (ANIM-18: 1 to 36,000, ten minutes).
+/// REQ-7743 item 2: the images the tool writes, ten minutes at 60 ticks a second (ANIM-18).
 pub const MAX_FRAMES: u32 = 36_000;
 /// The largest script or objects file read.
+/// REQ-7743 item 2: a script or objects file the tool reads.
 pub const MAX_TEXT_BYTES: u64 = 1024 * 1024;
 /// The longest period of a cycle, in ticks (ANIM-6: 1 to 3,600).
+/// REQ-7743 item 4: ANIM-6's period, as the engine states it today.
 const MAX_PERIOD: u32 = 3_600;
 /// The highest layer (ANIM-12: 0 to 3).
 const MAX_LAYER: u8 = naplps::limits::LAYERS - 1;

@@ -8,8 +8,10 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// Smallest and largest number of colour-map address bits accepted.
+/// REQ-7743 item 4: the colour map's address width (sections 5.3.2.5 and 5.3.2.6).
 pub const MIN_BITS: u32 = 2;
 /// See [`MIN_BITS`]; 8 bits is a 256-entry map.
+/// REQ-7743 item 4, as [`MIN_BITS`].
 pub const MAX_BITS: u32 = 8;
 /// An intensity of one primary.
 const FULL: u32 = 255;
