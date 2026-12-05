@@ -21,9 +21,11 @@ pub const MAX_BITMAP_WIDTH: u8 = 16;
 /// cell with margin.
 pub const MAX_BITMAP_HEIGHT: u8 = 32;
 /// Codes held back for joining (renderer parity PAR-14): one letter of a joined set waiting for
-/// the letter after it, and the transparent codes (combining marks) after it. A letter carries
-/// a few marks at most; past this many the run ends and the letter is drawn as the last of it.
-pub const MAX_JOINING_HELD: usize = 16;
+/// the letter after it, and the transparent codes (combining marks) after it. 31: a letter and
+/// the 30 marks the Unicode Stream-Safe Text Format allows after it (Unicode Standard Annex 15,
+/// section 13: no more than 30 consecutive non-starters; REQ-7743 item 4); past this many the
+/// run ends and the letter is drawn as the last of it. It replaced a guess of 16 (DEC-7745).
+pub const MAX_JOINING_HELD: usize = 31;
 /// Bytes of a stroke font's text form that `StrokeFont::parse` reads; longer text is refused
 /// (renderer parity PAR-35: the browser's user-loadable fonts are bounded by this name). The
 /// bound the crate already had, 256 KiB, is kept: the repository's one font,
