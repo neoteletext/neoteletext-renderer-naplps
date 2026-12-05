@@ -1126,7 +1126,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>An object's label, a picture's title</td>
-<td>64 bytes of UTF-8 each, no control character</td>
+<td>255 bytes of UTF-8 each, the record's one-byte length (64 before 4 December 2026, DEC-7745), no control character</td>
 </tr>
 <tr>
 <td>Bytes a macro expands to</td>
@@ -1393,7 +1393,7 @@ let colours = terminal.palette().at(0);               // the colour map, blinks 
 </tr>
 <tr>
 <td>label</td>
-<td>what a screen reader says for the object: plain text (no control character) of at most 64 bytes, or none. Never drawn. The library carries it; the <code>NAPLPS_OBJECTS</code> record does not carry it yet.</td>
+<td>what a screen reader says for the object: plain text (no control character) of at most 255 bytes, or none. Never drawn. The library carries it; the <code>NAPLPS_OBJECTS</code> record does not carry it yet.</td>
 </tr>
 </tbody>
 </table>
@@ -1440,7 +1440,7 @@ let colours = player.colours(&amp;terminal);             // the colour map, blin
 </tr>
 <tr>
 <td><code>set_title(text)</code>, <code>title()</code></td>
-<td>The picture's title for page lists, plain text of at most 64 bytes; empty removes it. Never drawn. NAPLPS has no command that carries text without drawing it, so the title comes beside the stream, as objects do.</td>
+<td>The picture's title for page lists, plain text of at most 255 bytes; empty removes it. Never drawn. NAPLPS has no command that carries text without drawing it, so the title comes beside the stream, as objects do.</td>
 </tr>
 <tr>
 <td><code>diagnostics()</code></td>
@@ -1513,7 +1513,7 @@ let colours = player.colours(&amp;terminal);             // the colour map, blin
 <pre><code>macro  &lt;number&gt; &lt;layer&gt; &lt;order&gt; &lt;x&gt; &lt;y&gt; &lt;width&gt; &lt;height&gt; &lt;origin x&gt; &lt;origin y&gt; &lt;frames&gt; [options]
 region &lt;number&gt; &lt;layer&gt; &lt;order&gt; &lt;x&gt; &lt;y&gt; &lt;width&gt; &lt;height&gt; &lt;cover&gt; [options]
 </code></pre>
-<p><code>&lt;frames&gt;</code> is the frames' macro codes in hexadecimal with commas between, such as <code>20,21,22,23</code>. The options are <code>hidden</code>, <code>detectable</code>, <code>hover=&lt;code&gt;</code>, <code>pressed=&lt;code&gt;</code>, <code>alternative=&lt;code&gt;</code> and, last because it takes the rest of the line, <code>label=&lt;text&gt;</code>: what a screen reader says for the object, plain text of at most 64 bytes, never drawn. A four-frame sprite cycling every 6 ticks while it moves right:</p>
+<p><code>&lt;frames&gt;</code> is the frames' macro codes in hexadecimal with commas between, such as <code>20,21,22,23</code>. The options are <code>hidden</code>, <code>detectable</code>, <code>hover=&lt;code&gt;</code>, <code>pressed=&lt;code&gt;</code>, <code>alternative=&lt;code&gt;</code> and, last because it takes the rest of the line, <code>label=&lt;text&gt;</code>: what a screen reader says for the object, plain text of at most 255 bytes, never drawn. A four-frame sprite cycling every 6 ticks while it moves right:</p>
 <pre><code>$ cat objects.txt
 macro 1 2 0 300 200 64 64 0 416 20,21,22,23
 $ cat script.txt
