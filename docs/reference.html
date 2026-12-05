@@ -1154,7 +1154,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>Objects of a sub-page, and objects holding animation state</td>
-<td>64</td>
+<td>As many as 21,088 bytes hold, the objects with their frames, labels, states and looks (<code>MAX_OBJECT_STATE_BYTES</code>): 96 small objects; past it the set is refused whole with <code>Error::ObjectsTooLarge</code> (the count of 64 was removed on 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Frames of one object</td>

@@ -6,7 +6,7 @@
 
 use std::io::Read as _;
 
-use naplps::limits::{MAX_CYCLING_OBJECTS, MAX_FRAME_NUMBER, MAX_OBJECT_FRAMES, MAX_OBJECTS};
+use naplps::limits::{MAX_CYCLING_OBJECTS, MAX_FRAME_NUMBER, MAX_OBJECT_FRAMES};
 use naplps::{Animation, Look, Object, ObjectKind, Terminal};
 
 /// The most ticks `--frames` plays (ANIM-18: 1 to 36,000, ten minutes).
@@ -253,16 +253,14 @@ fn object(line: &str) -> Result<Object, String> {
 ///
 /// # Errors
 ///
-/// A line is malformed; the message names the line.
+/// A line is malformed; the message names the line. How many objects a sub-page may have is
+/// the terminal's to say, by the bytes they hold ([`naplps::Terminal::set_objects`]).
 pub fn objects(text: &str) -> Result<Vec<Object>, String> {
     let mut objects = Vec::new();
     for (index, line) in text.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
-        }
-        if objects.len() >= MAX_OBJECTS {
-            return Err(format!("more than {MAX_OBJECTS} objects"));
         }
         objects.push(object(line).map_err(|error| format!("objects line {}: {error}", index.saturating_add(1)))?);
     }

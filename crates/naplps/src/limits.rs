@@ -92,7 +92,7 @@ pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// covers, all together (TODO-6844, DEC-6851): 16 whole-screen fills of the receiver's
 /// canvas, 3,532,800 units; 64 objects that each fill the screen 512 times compose in about 51
 /// milliseconds in a release build on 480 by 460 (`tests/work.rs`, 19 November 2026). A whole
-/// repaint of the picture is one screen; this leaves each of [`MAX_OBJECTS`] objects a quarter
+/// repaint of the picture is one screen; this leaves each of 64 objects a quarter
 /// of a screen besides, while 64 objects whose macros each fill the screen many times over can
 /// no longer make one composing take seconds.
 pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
@@ -128,10 +128,6 @@ pub const MAX_CANVAS_SIDE: u32 = 4096;
 /// Layers of a page, drawn in this order: 0 the background (the stream's picture), 1 the scene,
 /// 2 the sprites, 3 the overlay (ANIM-12).
 pub const LAYERS: u8 = 4;
-/// Objects a sub-page may have (ANIM-11, ANIM-16).
-pub const MAX_OBJECTS: usize = 64;
-/// Objects holding animation state at once (ANIM-6, ANIM-16).
-pub const MAX_ANIMATED_OBJECTS: usize = 64;
 /// Objects of a page cycling through their frames at once (ANIM-14). The renderer keeps no
 /// clock and so no cycle: the caller that plays cycles holds a page to this.
 pub const MAX_CYCLING_OBJECTS: usize = 16;
@@ -216,13 +212,38 @@ pub const MAX_DEFINITION_BYTES: usize = MAX_ALL_MACRO_BYTES
 /// inside a macro): a reference to a definition and a position for each of [`MAX_MACRO_DEPTH`]
 /// levels; the bodies are the definitions', counted once in [`MAX_DEFINITION_BYTES`].
 pub const MAX_MACRO_CALL_BYTES: usize = grown_vector_bytes(MAX_MACRO_DEPTH, size_of::<(u8, usize)>());
-/// The memory a terminal's objects and their state hold, at most (ANIM-6, ANIM-11): up to
-/// [`MAX_OBJECTS`] objects, each with up to [`MAX_OBJECT_FRAMES`] frames and a label of up to
-/// [`MAX_LABEL_BYTES`], with their animation states and pointer looks. A validator has none.
-pub const MAX_OBJECT_STATE_BYTES: usize = grown_vector_bytes(MAX_OBJECTS, size_of::<crate::Object>())
-    .saturating_add(MAX_OBJECTS * (held_allocation(MAX_OBJECT_FRAMES) + held_allocation(MAX_LABEL_BYTES)))
-    .saturating_add(grown_vector_bytes(MAX_ANIMATED_OBJECTS, size_of::<(u16, crate::Animation)>()))
-    .saturating_add(grown_vector_bytes(MAX_OBJECTS, size_of::<(u16, crate::Look)>()));
+/// The memory a terminal's objects and their state may hold (ANIM-6, ANIM-11): the objects,
+/// each with its frames and label at their length, and their animation states and pointer
+/// looks, at most one of each for each object, as [`object_state_bytes`] counts them. A set of
+/// objects or an object that would take them past it is refused whole
+/// ([`crate::Error::ObjectsTooLarge`]). A validator has none. REQ-7743 item 2: memory, measured
+/// as itself. It is the figure, on a 64-bit target, that the counts it replaced allowed: 64
+/// objects, each with 16 frames and a 64-byte label, with their states and looks (DEC-7745);
+/// 96 objects of one frame and no label fit it.
+pub const MAX_OBJECT_STATE_BYTES: usize = 21_088;
+
+/// The memory `objects` hold as a terminal holds them, at most: the list grown by doubling,
+/// each object's frames and label at their length, and an animation state and a pointer look
+/// for each.
+#[must_use]
+pub fn object_state_bytes<'a>(objects: impl Iterator<Item = &'a crate::Object>) -> usize {
+    let (count, parts) = objects.fold((0usize, 0usize), |(count, parts), object| {
+        let frames = match object.frames.len() {
+            0 => 0,
+            length => held_allocation(length),
+        };
+        let label = match object.label.len() {
+            0 => 0,
+            length => held_allocation(length),
+        };
+        (count.saturating_add(1), parts.saturating_add(frames).saturating_add(label))
+    });
+    grown_vector_bytes(count, size_of::<crate::Object>())
+        .saturating_add(parts)
+        .saturating_add(grown_vector_bytes(count, size_of::<(u16, crate::Animation)>()))
+        .saturating_add(grown_vector_bytes(count, size_of::<(u16, crate::Look)>()))
+}
+
 /// The memory the reading of a stream holds between calls besides its definitions, at most: a
 /// PDI's operands up to [`MAX_PDI_BYTES`], an escape sequence's bytes, word wrap's word,
 /// the joined letters held back up to [`MAX_JOINING_HELD`], a call's events, the title, the
@@ -252,7 +273,6 @@ pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
 
 const _: () = assert!(MAX_BITMAP_WIDTH as u32 == u16::BITS);
 const _: () = assert!(MAX_FRAME_NUMBER as usize + 1 == MAX_OBJECT_FRAMES);
-const _: () = assert!(MAX_ANIMATED_OBJECTS >= MAX_OBJECTS);
 const _: () = assert!(MAX_ANIMATION_PIXELS_PER_TICK == 120_000);
 const _: () = assert!(RECEIVER_CANVAS_PIXELS == 220_800);
 const _: () = assert!(size_of::<crate::Validator>() >= size_of::<crate::Terminal>());

@@ -10,8 +10,8 @@
 )]
 
 use naplps::limits::{
-    DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_OBJECT_FRAMES, MAX_OBJECTS, RASTER_HEIGHT, RASTER_WIDTH,
-    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH,
+    DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
+    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, object_state_bytes,
 };
 use naplps::{Animation, Canvas, Error, Look, Object, ObjectKind, Rect, Terminal, dot_scale, raster_dot};
 
@@ -419,6 +419,26 @@ fn an_object_whose_macro_runs_20000_bytes_is_drawn_whole() {
     assert!(!page.terminal.compose_work().1, "within the compose work");
 }
 
+/// The most objects of [`macro_object`]'s size that [`MAX_OBJECT_STATE_BYTES`] holds.
+fn most_objects_that_fit() -> usize {
+    let objects: Vec<Object> = (1..=1000).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    (1..=objects.len())
+        .take_while(|count| object_state_bytes(objects[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
+        .count()
+}
+
+#[test]
+fn sixty_five_small_objects_are_accepted() {
+    // One past the 64 a count once allowed (DEC-7745): 65 objects of one frame fit the bytes.
+    let objects: Vec<Object> = (1..=65).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    let mut terminal = Terminal::new(4);
+    assert_eq!(terminal.set_objects(&objects), Ok(()));
+    assert_eq!(terminal.objects().len(), 65);
+    for number in 1..=65 {
+        assert!(terminal.set_animation(number, Animation { shown: Some(false), ..Animation::default() }), "{number}");
+    }
+}
+
 #[test]
 fn set_objects_refuses_what_the_record_does_not_allow() {
     // ANIM-11's table and ANIM-16: a set is refused whole.
@@ -452,11 +472,14 @@ fn set_objects_refuses_what_the_record_does_not_allow() {
     assert_eq!(other(&|object| object.cover = 1), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.hover = 0x80), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.kind = ObjectKind::Region), Err(Error::Object(1)), "a region has no frames");
-    let many: Vec<Object> = (1..=MAX_OBJECTS as u16 + 1).map(|number| macro_object(number, 0x20, 0, 0)).collect();
-    assert_eq!(terminal.set_objects(&many), Err(Error::TooManyObjects));
-    assert_eq!(terminal.set_objects(&many[..MAX_OBJECTS]), Ok(()));
-    assert_eq!(terminal.set_objects(&many), Err(Error::TooManyObjects));
-    assert_eq!(terminal.objects().len(), MAX_OBJECTS, "a refused set changes nothing");
+    // DEC-7745: objects are bounded by the bytes they hold, MAX_OBJECT_STATE_BYTES, not by a
+    // count; a set past it is refused whole, and a refused set changes nothing.
+    let fitting = most_objects_that_fit();
+    let many: Vec<Object> = (1..=fitting as u16 + 1).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    assert_eq!(terminal.set_objects(&many), Err(Error::ObjectsTooLarge));
+    assert_eq!(terminal.set_objects(&many[..fitting]), Ok(()));
+    assert_eq!(terminal.set_objects(&many), Err(Error::ObjectsTooLarge));
+    assert_eq!(terminal.objects().len(), fitting, "a refused set changes nothing");
 }
 
 #[test]

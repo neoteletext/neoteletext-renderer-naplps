@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use naplps::limits::{
-    MAX_COMPOSE_WORK, MAX_OBJECTS, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_PIXELS,
+    MAX_COMPOSE_WORK, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_PIXELS,
     RECEIVER_CANVAS_WIDTH, WORK_CAP, WORK_PER_BYTE,
 };
 use naplps::{
@@ -236,7 +236,7 @@ fn a_self_expanding_stream_stops_at_the_same_work_in_one_call_or_a_thousand() {
     assert!(whole.2 == pieces.2, "the same picture");
 }
 
-/// TODO-6844: the most objects a sub-page may have, each a macro of 512 whole-screen fills
+/// TODO-6844: as many objects as a sub-page's objects may hold, each a macro of 512 whole-screen fills
 /// over the whole picture, compose within [`MAX_COMPOSE_WORK`] and the time it allows.
 #[test]
 fn composing_objects_that_fill_the_screen_is_bounded() {
@@ -246,7 +246,7 @@ fn composing_objects_that_fill_the_screen_is_bounded() {
     let mut terminal = Terminal::new(PALETTE_BITS);
     terminal.feed(&mut canvas, &stream);
     terminal.finish(&mut canvas);
-    let objects: Vec<Object> = (1..=u16::try_from(MAX_OBJECTS).unwrap())
+    let all: Vec<Object> = (1..=1000)
         .map(|number| Object {
             number,
             kind: ObjectKind::Macro,
@@ -268,7 +268,15 @@ fn composing_objects_that_fill_the_screen_is_bounded() {
             label: String::new(),
         })
         .collect();
-    terminal.set_objects(&objects).unwrap();
+    // As many as the bytes objects may hold allow (DEC-7745): more than the 64 a count allowed.
+    let fitting = (1..=all.len())
+        .take_while(|count| {
+            naplps::limits::object_state_bytes(all[..*count].iter()) <= naplps::limits::MAX_OBJECT_STATE_BYTES
+        })
+        .count();
+    assert!(fitting > 64, "{fitting}");
+    let objects = &all[..fitting];
+    terminal.set_objects(objects).unwrap();
     let mut presented = receiver_canvas();
     let start = Instant::now();
     terminal.compose(&canvas, &mut presented).unwrap();
@@ -276,7 +284,7 @@ fn composing_objects_that_fill_the_screen_is_bounded() {
     // The work allowed at about 10 nanoseconds a unit, ten times over for a slow machine, and
     // 15 times that in a debug build.
     let budget = Duration::from_nanos(MAX_COMPOSE_WORK * 100) * if cfg!(debug_assertions) { 15 } else { 1 };
-    println!("{MAX_OBJECTS} objects of 512 whole-screen fills each composed in {elapsed:?} (budget {budget:?})");
+    println!("{fitting} objects of 512 whole-screen fills each composed in {elapsed:?} (budget {budget:?})");
     assert!(elapsed < budget, "composed in {elapsed:?}, over {budget:?}");
 }
 
