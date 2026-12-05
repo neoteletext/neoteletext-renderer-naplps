@@ -15,8 +15,9 @@ use std::process::{Command, Output};
 
 use common::{DEF_MACRO, END, macro_rectangle, rectangle};
 
-/// The longest macro definition the renderer keeps (`naplps::limits::MAX_MACRO_BYTES`).
-const MAX_MACRO_BYTES: usize = 4096;
+/// The most bytes the renderer's macros may hold together, and so the longest definition it
+/// keeps (`naplps::limits::MAX_ALL_MACRO_BYTES`).
+const MAX_ALL_MACRO_BYTES: usize = 65_536;
 
 /// Writes `bytes` (and `objects`, if any) to files of the test's own and runs the check on them
 /// with `extra` options.
@@ -80,7 +81,7 @@ fn bytes_passed_over_are_reported_without_failing() {
 #[test]
 fn a_refusal_is_reported_and_exits_one() {
     let mut page = vec![DEF_MACRO, 0x21];
-    page.extend(std::iter::repeat_n(0x41, MAX_MACRO_BYTES + 2));
+    page.extend(std::iter::repeat_n(0x41, MAX_ALL_MACRO_BYTES + 2));
     page.push(END);
     let output = check("refused", &page, None, &[]);
     let report = stdout(&output);

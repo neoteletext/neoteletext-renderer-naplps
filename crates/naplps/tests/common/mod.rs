@@ -2,7 +2,7 @@
 //! (`held.rs` and `validator_memory.rs`, TODO-6854).
 #![allow(dead_code, reason = "each test binary uses a part of what is shared")]
 
-use naplps::limits::{DEFINABLE_CODES, MAX_ALL_MACRO_BYTES, MAX_MACRO_BYTES, MAX_PDI_BYTES, TEXTURE_MASKS};
+use naplps::limits::{DEFINABLE_CODES, MAX_ALL_MACRO_BYTES, MAX_PDI_BYTES, TEXTURE_MASKS};
 
 pub const NUL: u8 = 0x00;
 pub const ESC: u8 = 0x1B;
@@ -53,7 +53,6 @@ pub fn heaviest(in_deepest: &[u8]) -> Vec<u8> {
     // drawing work: drawn characters would spend the work allowance (TODO-6844), and every
     // byte after it would be refused.
     let each = MAX_ALL_MACRO_BYTES / 16;
-    assert_eq!(each, MAX_MACRO_BYTES);
     bytes.extend_from_slice(&[DEF_MACRO, 0x20, SS2, 0x20]);
     bytes.extend_from_slice(in_deepest);
     bytes.extend(std::iter::repeat_n(NUL, each - 2 - in_deepest.len()));

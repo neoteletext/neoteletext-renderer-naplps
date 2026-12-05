@@ -76,10 +76,14 @@ fn fills() -> Vec<u8> {
     bytes
 }
 
-/// DEF MACRO [`MACRO`] holding as many whole-screen fills as a macro holds (4,096 bytes).
+/// The bytes of whole-screen fills [`macro_of_fills`] defines: as many as one macro held until
+/// 4 December 2026, which the tests' figures were measured with.
+const MACRO_OF_FILLS_BYTES: usize = 4096;
+
+/// DEF MACRO [`MACRO`] holding [`MACRO_OF_FILLS_BYTES`] of whole-screen fills.
 fn macro_of_fills() -> Vec<u8> {
     let mut bytes = vec![DEF_MACRO, MACRO];
-    for _ in 0..naplps::limits::MAX_MACRO_BYTES / fill().len() {
+    for _ in 0..MACRO_OF_FILLS_BYTES / fill().len() {
         bytes.extend(fill());
     }
     bytes.push(END);

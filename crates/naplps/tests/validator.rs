@@ -8,9 +8,7 @@
     reason = "a test: fixed inputs within range, and failure is a panic"
 )]
 
-use naplps::limits::{
-    MAX_ALL_MACRO_BYTES, MAX_MACRO_BYTES, MAX_PDI_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH,
-};
+use naplps::limits::{MAX_ALL_MACRO_BYTES, MAX_PDI_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
 use naplps::{Canvas, Event, Refusal, StrokeFont, Terminal, Validator};
 
 const ESC: u8 = 0x1B;
@@ -74,9 +72,9 @@ fn defined_macros_names_exactly_the_macros_defined() {
 #[test]
 fn every_refusal_and_pass_is_the_terminals() {
     let mut streams: Vec<Vec<u8>> = Vec::new();
-    // A macro longer than MAX_MACRO_BYTES.
+    // A macro longer than all macros may hold together.
     let mut long = vec![DEF_MACRO, 0x21];
-    long.extend(std::iter::repeat_n(b'a', MAX_MACRO_BYTES + 10));
+    long.extend(std::iter::repeat_n(b'a', MAX_ALL_MACRO_BYTES + 10));
     long.push(END);
     streams.push(long);
     // Macros past MAX_ALL_MACRO_BYTES.

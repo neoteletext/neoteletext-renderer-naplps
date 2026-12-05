@@ -2,7 +2,7 @@
 //! passed over and work it refused at a bound, with the offset of the first of each.
 #![allow(clippy::arithmetic_side_effects, reason = "a test: fixed inputs within range, and failure is a panic")]
 
-use naplps::limits::{MAX_MACRO_BYTES, MAX_PDI_BYTES};
+use naplps::limits::{MAX_ALL_MACRO_BYTES, MAX_PDI_BYTES};
 use naplps::{Canvas, Refusal, Terminal};
 
 const SO: u8 = 0x0E;
@@ -55,9 +55,10 @@ fn bytes_passed_over_are_counted_from_their_first_offset() {
 fn work_refused_at_a_bound_is_counted_by_kind() {
     let mut terminal = Terminal::new(4);
     let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
-    // A macro definition one byte longer than the limit, of data bytes that do nothing.
+    // A macro definition one byte longer than all macros may hold, of data bytes that do
+    // nothing.
     let mut bytes = vec![DEF_MACRO, 0x22];
-    bytes.extend(std::iter::repeat_n(0x41, MAX_MACRO_BYTES + 1));
+    bytes.extend(std::iter::repeat_n(0x41, MAX_ALL_MACRO_BYTES + 1));
     bytes.push(END);
     let offset = bytes.len();
     // A PDI with three bytes more than the limit of operands.

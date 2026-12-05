@@ -533,12 +533,12 @@ impl Terminal {
     /// characters, textures, font and colour map and changing none of them. Its drawing is
     /// paid for from `work`.
     fn draw_macro(&mut self, window: &mut Window<'_>, code: u8, work: &mut Work) {
-        let Some(Some(body)) = self.macros.get(usize::from(code.wrapping_sub(FIRST_CODE))) else { return };
-        let body = body.clone();
+        let index = code.wrapping_sub(FIRST_CODE);
+        let Some(Some(_)) = self.macros.get(usize::from(index)) else { return };
         let mut state = Self::new(self.palette.bits());
         state.in_object = true;
         self.exchange_definitions(&mut state);
-        state.frames.push((body, 0));
+        state.frames.push((index, 0));
         state.work = *work;
         state.run(window, &[], MAX_OBJECT_BYTES, false);
         state.end(window);

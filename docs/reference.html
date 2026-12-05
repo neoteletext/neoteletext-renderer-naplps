@@ -1070,7 +1070,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <li>RESET byte 2 b5 deletes all macros.</li>
 </ul>
 <p>These are <strong>local</strong> macros: they replay bytes into the renderer and can do nothing a page could not do by sending those bytes itself. Their purpose is size: a symbol drawn many times costs its bytes once. <a href="#c1-controls">DEFT MACRO</a>, the transmit macro, is different and is not supported: see its entry.</p>
-<p><strong>Here:</strong> a body may be 4096 bytes and all bodies together 65,536; nesting stops at 16 levels; and processing stops, with <code>Event::LimitReached</code>, after 4,000,000 bytes have been processed in one call, expansion included.</p>
+<p><strong>Here:</strong> all bodies together may be 65,536 bytes, and one body as much of that as the others leave; nesting stops at 16 levels; and processing stops, with <code>Event::LimitReached</code>, after 4,000,000 bytes have been processed in one call, expansion included.</p>
 <h2 id="drcs">DRCS</h2>
 <p><code>DEF DRCS</code>, a code byte <code>20</code>-<code>7F</code>, drawing, <code>END</code>. While the definition is open, every PDI and character draws into the character's bitmap instead of the display.</p>
 <ul>
@@ -1117,12 +1117,8 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <td>4096</td>
 </tr>
 <tr>
-<td>One macro</td>
-<td>4096 bytes</td>
-</tr>
-<tr>
-<td>All macros</td>
-<td>65,536 bytes</td>
+<td>All macros, and so one macro</td>
+<td>65,536 bytes together; a definition is refused whole when the rest leave it no room (the 4,096-byte bound on one macro was removed on 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Macro nesting</td>

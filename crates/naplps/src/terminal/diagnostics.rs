@@ -5,7 +5,8 @@
 /// Why the renderer refused part of a stream: each a bound of [`crate::limits`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A macro definition's bytes beyond [`crate::limits::MAX_MACRO_BYTES`] were dropped.
+    /// A macro definition's bytes beyond [`crate::limits::MAX_ALL_MACRO_BYTES`], more than all
+    /// the macros together may hold, were dropped.
     MacroTooLong,
     /// A macro definition was dropped whole: with it the macros would hold more than
     /// [`crate::limits::MAX_ALL_MACRO_BYTES`].

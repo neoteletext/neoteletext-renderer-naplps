@@ -14,8 +14,7 @@ use crate::bitmap::{BitmapSet, JoinForm, JoiningType};
 use crate::fixed::{ONE, Point, Unit, fraction};
 use crate::font::{FontSet, StrokeFont};
 use crate::limits::{
-    MASK_SIDE, MAX_ALL_MACRO_BYTES, MAX_JOINING_HELD, MAX_MACRO_BYTES, MAX_MACRO_DEPTH, MAX_PDI_BYTES,
-    MAX_PROCESSED_BYTES, MAX_VERTICES,
+    MASK_SIDE, MAX_ALL_MACRO_BYTES, MAX_JOINING_HELD, MAX_MACRO_DEPTH, MAX_PDI_BYTES, MAX_PROCESSED_BYTES, MAX_VERTICES,
 };
 use crate::operand::{DATA_MASK, Domain, Reader};
 use crate::palette::Palette;
@@ -252,9 +251,13 @@ pub struct Terminal {
     repeat_allowed: bool,
     /// RESET cleared the DRCS while a DRCS definition was open.
     drcs_cleared: bool,
-    /// The macros being expanded, innermost last, each with the position reached in it. Kept
-    /// between calls so that [`Terminal::feed_until_wait`] can stop inside a macro and go on.
-    frames: Vec<(Vec<u8>, usize)>,
+    /// The macros being expanded, innermost last, each as its index in `macros` and the
+    /// position reached in it: a reference to the definition, not a copy, so that expanding
+    /// holds no macro's bytes twice. Kept between calls so that [`Terminal::feed_until_wait`]
+    /// can stop inside a macro and go on. A macro defined again while it expands goes on in its
+    /// new body from the same position, as a terminal executing from its macro store does; one
+    /// deleted, or shorter than the position, ends there.
+    frames: Vec<(u8, usize)>,
     /// A WAIT ran in the byte just processed.
     waited: bool,
     /// This terminal is executing an object's macro (animation.md ANIM-11): the commands that
@@ -520,12 +523,15 @@ impl Terminal {
                 self.frames.clear();
                 break;
             }
-            let (byte, depth) = if let Some((body, at)) = self.frames.last_mut() {
-                let Some(byte) = body.get(*at).copied() else {
+            let (byte, depth) = if let Some(&(index, at)) = self.frames.last() {
+                let body = self.macros.get(usize::from(index)).and_then(Option::as_ref);
+                let Some(byte) = body.and_then(|body| body.get(at)).copied() else {
                     self.frames.pop();
                     continue;
                 };
-                *at = at.saturating_add(1);
+                if let Some(frame) = self.frames.last_mut() {
+                    frame.1 = at.saturating_add(1);
+                }
                 (byte, self.frames.len())
             } else {
                 match bytes.get(position).copied() {
@@ -540,10 +546,11 @@ impl Terminal {
             };
             self.processed = self.processed.saturating_add(1);
             if let Some(number) = self.byte(surface, byte, depth)
-                && let Some(Some(body)) = self.macros.get(usize::from(number.wrapping_sub(FIRST_CODE)))
+                && let index = number.wrapping_sub(FIRST_CODE)
+                && let Some(Some(_)) = self.macros.get(usize::from(index))
             {
                 if self.frames.len() < MAX_MACRO_DEPTH {
-                    self.frames.push((body.clone(), 0));
+                    self.frames.push((index, 0));
                 } else {
                     self.refuse(Refusal::MacroTooDeep, 1);
                 }
@@ -620,7 +627,6 @@ impl Terminal {
         };
         let macros = self.macros.iter().map(|body| optional(body.as_ref())).fold(0, usize::saturating_add);
         let masks = self.drcs.iter().chain(&self.masks).flatten().map(Mask::heap_bytes).fold(0, usize::saturating_add);
-        let frames = self.frames.iter().map(|(body, _)| vector_bytes(body)).fold(0, usize::saturating_add);
         let given =
             self.teletext_sets.iter().flatten().map(|set| held_alone(set, BitmapSet::heap_bytes)).fold(
                 self.font.as_ref().map_or(0, |font| held_alone(font, StrokeFont::heap_bytes)),
@@ -644,7 +650,6 @@ impl Terminal {
             .saturating_add(vector_bytes(&self.word))
             .saturating_add(vector_bytes(&self.joining.held))
             .saturating_add(vector_bytes(&self.frames))
-            .saturating_add(frames)
             .saturating_add(self.scene.heap_bytes())
             .saturating_add(title)
             .saturating_add(given)
@@ -698,7 +703,7 @@ impl Terminal {
             let escaped = bytes.last() == Some(&ESC);
             let terminator = (0x80..=0x85).contains(&byte) || (escaped && (0x40..=0x45).contains(&byte));
             if !terminator {
-                if bytes.len() < MAX_MACRO_BYTES {
+                if bytes.len() < MAX_ALL_MACRO_BYTES {
                     bytes.push(byte);
                 } else {
                     self.refuse(Refusal::MacroTooLong, 1);
@@ -717,7 +722,7 @@ impl Terminal {
         if let Some(Recording::Macro { execute: true, bytes, depth: recording_depth, .. }) = &mut self.recording
             && depth == *recording_depth
         {
-            if bytes.len() < MAX_MACRO_BYTES {
+            if bytes.len() < MAX_ALL_MACRO_BYTES {
                 bytes.push(byte);
             } else {
                 self.refuse(Refusal::MacroTooLong, 1);

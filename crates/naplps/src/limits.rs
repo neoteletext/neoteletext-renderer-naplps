@@ -4,8 +4,6 @@
 
 /// Macros that may be expanding inside one another at once.
 pub const MAX_MACRO_DEPTH: usize = 16;
-/// Bytes one macro definition may hold.
-pub const MAX_MACRO_BYTES: usize = 4096;
 /// Bytes all macro definitions together may hold.
 pub const MAX_ALL_MACRO_BYTES: usize = 65_536;
 /// Bytes processed by one call of `feed` or `finish`, counting macro expansion, before
@@ -188,18 +186,18 @@ pub const TEXTURE_MASKS: usize = 4;
 pub const MASK_BYTES: usize = held_allocation((MASK_SIDE as usize).saturating_mul(MASK_SIDE as usize));
 /// The memory a stream's definitions hold, at most: every macro byte [`MAX_ALL_MACRO_BYTES`]
 /// allows, each macro's body kept at its length; a macro being defined, grown up to
-/// [`MAX_MACRO_BYTES`]; the [`DEFINABLE_CODES`] DRCS characters and [`TEXTURE_MASKS`] textures and
+/// [`MAX_ALL_MACRO_BYTES`], since no one definition may hold more; the [`DEFINABLE_CODES`] DRCS characters and [`TEXTURE_MASKS`] textures and
 /// one bitmap being defined, each [`MASK_BYTES`]; and the slots that name them.
 pub const MAX_DEFINITION_BYTES: usize = MAX_ALL_MACRO_BYTES
     .saturating_add(DEFINABLE_CODES * ALLOCATION_OVERHEAD_BYTES)
-    .saturating_add(grown_vector_bytes(MAX_MACRO_BYTES, 1))
+    .saturating_add(grown_vector_bytes(MAX_ALL_MACRO_BYTES, 1))
     .saturating_add((DEFINABLE_CODES + TEXTURE_MASKS + 1) * MASK_BYTES)
     .saturating_add(held_allocation(DEFINABLE_CODES * size_of::<Option<alloc::vec::Vec<u8>>>()))
     .saturating_add(held_allocation(DEFINABLE_CODES * size_of::<Option<crate::surface::Mask>>()));
 /// The memory the macros being expanded hold between calls, at most (a stream stopped at a WAIT
-/// inside a macro): a copy of a macro's body for each of [`MAX_MACRO_DEPTH`] levels.
-pub const MAX_MACRO_CALL_BYTES: usize = (MAX_MACRO_DEPTH * held_allocation(MAX_MACRO_BYTES))
-    .saturating_add(grown_vector_bytes(MAX_MACRO_DEPTH, size_of::<(alloc::vec::Vec<u8>, usize)>()));
+/// inside a macro): a reference to a definition and a position for each of [`MAX_MACRO_DEPTH`]
+/// levels; the bodies are the definitions', counted once in [`MAX_DEFINITION_BYTES`].
+pub const MAX_MACRO_CALL_BYTES: usize = grown_vector_bytes(MAX_MACRO_DEPTH, size_of::<(u8, usize)>());
 /// The memory a terminal's objects and their state hold, at most (ANIM-6, ANIM-11): up to
 /// [`MAX_OBJECTS`] objects, each with up to [`MAX_OBJECT_FRAMES`] frames and a label of up to
 /// [`MAX_LABEL_BYTES`], with their animation states and pointer looks. A validator has none.
@@ -240,4 +238,3 @@ const _: () = assert!(MAX_ANIMATED_OBJECTS >= MAX_OBJECTS);
 const _: () = assert!(MAX_ANIMATION_PIXELS_PER_TICK == 120_000);
 const _: () = assert!(RECEIVER_CANVAS_PIXELS == 220_800);
 const _: () = assert!(size_of::<crate::Validator>() >= size_of::<crate::Terminal>());
-const _: () = assert!(MAX_ALL_MACRO_BYTES >= MAX_MACRO_BYTES);
