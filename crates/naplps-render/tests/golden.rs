@@ -33,8 +33,10 @@ use common::{colour, macro_rectangle, rectangle, wait};
 
 /// Raise when what `naplps-render` draws for one of these pages changes on purpose. 2: objects
 /// are placed in raster dots (DEC-6853, `docs/naplps-raster.md` RAS-4), so the sequences with
-/// objects, `layers` and `cycle`, changed; those without kept their pictures.
-const FORMAT_VERSION: u32 = 3;
+/// objects, `layers` and `cycle`, changed; those without kept their pictures. 4: the
+/// historical page's WAITs are played whole (DEC-7745), so its sequence runs to tick 5,580 and
+/// its pictures from the minute on changed; the others kept theirs.
+const FORMAT_VERSION: u32 = 4;
 
 /// The first line of the golden file.
 fn heading() -> String {
@@ -389,20 +391,20 @@ fn a_historical_animated_page_is_the_golden_sequence() {
         path.display()
     );
     let font = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fonts/neoteletext.strokes");
-    // A minute of the page, which is as long as a page's WAITs may hold it (ANIM-20,
-    // `WAIT_BUDGET_TICKS`): a picture every three seconds.
+    // The whole page: its 25 WAITs hold it 930 tenths, 5,580 ticks, played whole since the
+    // budget of waiting was removed (ANIM-20, DEC-7745); a picture every three seconds.
     let sequence = Sequence {
         name: "historical-sail",
         page: &path,
         objects: None,
         script: None,
         font: Some(&font),
-        frames: 3601,
+        frames: 5581,
         step: 180,
         pace: None,
     };
     let pictures = held_to_golden(&sequence);
-    assert_eq!(pictures.len(), 21);
+    assert_eq!(pictures.len(), 32);
     // The page draws itself over time: its pictures are not all one picture.
     let distinct: std::collections::BTreeSet<&Vec<u8>> = pictures.values().collect();
     assert!(distinct.len() >= 5, "only {} different pictures", distinct.len());

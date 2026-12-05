@@ -1,4 +1,4 @@
-format 3
+format 4
 animated 00000 d4bb5b780a2cdb71
 animated 00006 d4bb5b780a2cdb71
 animated 00012 d4bb5b780a2cdb71
@@ -57,7 +57,18 @@ historical-sail 02880 e9d165585be89bdf
 historical-sail 03060 d9fa0cd5a264609c
 historical-sail 03240 d9fa0cd5a264609c
 historical-sail 03420 9998e104f6d4ff3a
-historical-sail 03600 17065c4985de5c9e
+historical-sail 03600 9998e104f6d4ff3a
+historical-sail 03780 4b4bc0d34e8fa771
+historical-sail 03960 1121cf1315541ade
+historical-sail 04140 2a4c945b62faf4ce
+historical-sail 04320 ecc5a8bfee2d8aed
+historical-sail 04500 ecc5a8bfee2d8aed
+historical-sail 04680 4b4bc0d34e8fa771
+historical-sail 04860 5bbd11cfcc1c631b
+historical-sail 05040 5c59ff4ef8dd7cc5
+historical-sail 05220 9238c7f3d63a3677
+historical-sail 05400 648c77a032f34eec
+historical-sail 05580 17065c4985de5c9e
 layers 00000 ff75a3f644499810
 layers 00001 ac9d004fb729ee50
 layers 00002 1ceb83f141702f90

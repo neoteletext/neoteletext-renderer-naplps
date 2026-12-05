@@ -14,7 +14,7 @@
 
 use alloc::vec::Vec;
 
-use crate::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS, WAIT_BUDGET_TICKS};
+use crate::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS};
 use crate::palette::Rgb;
 use crate::surface::Canvas;
 use crate::terminal::{Event, Terminal};
@@ -46,7 +46,7 @@ impl Pace {
 }
 
 /// Plays one generation of one stream into one [`Terminal`]; a new generation takes a new
-/// player, and with it a new budget of waiting.
+/// player.
 #[derive(Clone, Debug)]
 pub struct Player {
     /// Bytes not yet given to the terminal, from `fed` on.
@@ -55,7 +55,7 @@ pub struct Player {
     fed: usize,
     /// Ticks left of the WAIT being played.
     waiting: u32,
-    /// Ticks of waiting played so far, at most [`WAIT_BUDGET_TICKS`].
+    /// Ticks of waiting played so far.
     played: u32,
     /// Ticks passed.
     tick: u64,
@@ -83,7 +83,7 @@ impl Default for Player {
 }
 
 impl Player {
-    /// A player at tick 0 with nothing held and its whole budget of waiting.
+    /// A player at tick 0 with nothing held.
     #[must_use]
     pub fn new() -> Self {
         Self {
@@ -267,12 +267,14 @@ impl Player {
         }
     }
 
-    /// Starts playing a WAIT of `tenths` tenths of a second, as far as the budget allows.
+    /// Starts playing a WAIT of `tenths` tenths of a second, whole: a WAIT holds only the bytes
+    /// after it, which [`MAX_WAIT_HELD_BYTES`] bounds, and spends no processor, so a stream waits
+    /// as long as it says (section 5.3.2.8.2; REQ-7743, DEC-7745).
     fn wait(&mut self, tenths: u32) {
         if !self.delays {
             return;
         }
-        let ticks = tenths.saturating_mul(TENTH_TICKS).min(WAIT_BUDGET_TICKS.saturating_sub(self.played));
+        let ticks = tenths.saturating_mul(TENTH_TICKS);
         self.played = self.played.saturating_add(ticks);
         self.waiting = ticks;
     }
@@ -348,7 +350,7 @@ impl Player {
         self.held.len().saturating_sub(self.fed)
     }
 
-    /// Ticks of waiting played so far in this generation, at most [`WAIT_BUDGET_TICKS`].
+    /// Ticks of waiting played so far in this generation.
     #[must_use]
     pub fn waited_ticks(&self) -> u32 {
         self.played

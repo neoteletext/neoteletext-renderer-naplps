@@ -7,7 +7,7 @@
     reason = "a test: fixed inputs within range, and failure is a panic"
 )]
 
-use naplps::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS, WAIT_BUDGET_TICKS};
+use naplps::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS};
 use naplps::{Canvas, Event, Player, Terminal};
 
 const SO: u8 = 0x0E;
@@ -119,11 +119,13 @@ fn with_delays_off_no_wait_delays_anything() {
 }
 
 #[test]
-fn waits_are_played_for_at_most_the_budget() {
-    // ANIM-20: WAIT_BUDGET_TICKS in a generation; after that each WAIT passes without delay.
+fn waits_are_played_whole_however_long_they_are_together() {
+    // ANIM-20, as DEC-7745 leaves it: a stream waits as long as its WAITs say. Twenty WAITs of
+    // 60 tenths, 7,200 ticks, twice the minute the budget once cut waiting to (REQ-7743: a WAIT
+    // spends no processor, and the bytes it holds are bounded by MAX_WAIT_HELD_BYTES).
     let mut stream = Vec::new();
-    for _ in 0..12 {
-        stream.extend(two_scenes(63)); // 63 tenths: 378 ticks each, 4,536 in all
+    for _ in 0..20 {
+        stream.extend(two_scenes(60)); // 60 tenths: 360 ticks each, 7,200 in all
     }
     let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
     let mut terminal = Terminal::new(4);
@@ -133,9 +135,9 @@ fn waits_are_played_for_at_most_the_budget() {
     while player.waiting_ticks() > 0 {
         let _ = player.advance(&mut terminal, &mut canvas, 1);
         ticks += 1;
-        assert!(ticks <= WAIT_BUDGET_TICKS, "more waiting than the budget");
+        assert!(ticks <= 7200, "more waiting than the WAITs say");
     }
-    assert_eq!((ticks, player.waited_ticks(), player.held_bytes()), (WAIT_BUDGET_TICKS, WAIT_BUDGET_TICKS, 0));
+    assert_eq!((ticks, player.waited_ticks(), player.held_bytes()), (7200, 7200, 0));
 }
 
 #[test]

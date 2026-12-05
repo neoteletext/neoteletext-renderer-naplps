@@ -131,9 +131,6 @@ pub const MAX_FRAME_NUMBER: u8 = 15;
 /// Ticks of the presentation clock in a tenth of a second, the unit of WAIT and BLINK intervals
 /// (ANSI X3.110-1983 sections 5.3.2.8 and 5.3.2.7; ANIM-1: 60 ticks a second).
 pub const TENTH_TICKS: u32 = 6;
-/// Ticks for which a stream's WAITs together are played in one generation, one minute; after
-/// that each WAIT passes without delay (ANIM-20).
-pub const WAIT_BUDGET_TICKS: u32 = 3_600;
 /// Bytes held while a WAIT is played or a pace holds a stream back; when more arrive the wait
 /// and the pace end at once (ANIM-20; DEC-7031 item 3, which gives the pace no bound of its own).
 pub const MAX_WAIT_HELD_BYTES: usize = 262_144;
