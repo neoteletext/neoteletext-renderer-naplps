@@ -14,7 +14,7 @@ use crate::bitmap::{BitmapSet, JoinForm, JoiningType};
 use crate::fixed::{ONE, Point, Unit, fraction};
 use crate::font::{FontSet, StrokeFont};
 use crate::limits::{
-    MASK_SIDE, MAX_ALL_MACRO_BYTES, MAX_JOINING_HELD, MAX_MACRO_DEPTH, MAX_PDI_BYTES, MAX_PROCESSED_BYTES, MAX_VERTICES,
+    MACRO_BYTE_WORK, MASK_SIDE, MAX_ALL_MACRO_BYTES, MAX_JOINING_HELD, MAX_MACRO_DEPTH, MAX_PDI_BYTES, MAX_VERTICES,
 };
 use crate::operand::{DATA_MASK, Domain, Reader};
 use crate::palette::Palette;
@@ -68,10 +68,10 @@ pub enum Event {
     Wait(u32),
     /// BEL (0/7).
     Bell,
-    /// Processing stopped at the limit on bytes processed (macro expansion counts).
-    LimitReached,
-    /// Drawing stopped at the limit on pixel work ([`crate::limits::WORK_CAP`] and
-    /// [`crate::limits::WORK_PER_BYTE`]), and the rest of the call's bytes were passed over.
+    /// Drawing, or the bytes a macro expands to, could not be paid for from the stream's work
+    /// allowance ([`crate::limits::WORK_CAP`] and [`crate::limits::WORK_PER_BYTE`];
+    /// [`crate::limits::MACRO_BYTE_WORK`] for each byte a macro expands to), and the rest of
+    /// the call's bytes were passed over.
     WorkLimitReached,
 }
 
@@ -230,7 +230,6 @@ pub struct Terminal {
     auto_wrapped: u8,
     display_top: Unit,
     events: Vec<Event>,
-    processed: usize,
     cancel: bool,
     started: bool,
     /// The border's colour-map entry (RESET, Table 15).
@@ -344,7 +343,6 @@ impl Terminal {
             auto_wrapped: 0,
             display_top: fraction(crate::surface::DISPLAY_HEIGHT_NUMERATOR, crate::surface::DISPLAY_HEIGHT_DENOMINATOR),
             events: Vec::new(),
-            processed: 0,
             cancel: false,
             started: false,
             border: 0,
@@ -434,7 +432,7 @@ impl Terminal {
 
     /// Processes bytes onto `canvas`, returning what the caller may act on.
     pub fn feed(&mut self, canvas: &mut Canvas, bytes: &[u8]) -> Vec<Event> {
-        self.run(canvas, bytes, MAX_PROCESSED_BYTES, false);
+        self.run(canvas, bytes, false);
         self.scene.wrote(canvas.take_written());
         core::mem::take(&mut self.events)
     }
@@ -447,16 +445,16 @@ impl Terminal {
     /// inside a macro stops there too: the rest of the macro runs at the next call of this or of
     /// [`Terminal::feed`].
     pub fn feed_until_wait(&mut self, canvas: &mut Canvas, bytes: &[u8]) -> (usize, Vec<Event>) {
-        let taken = self.run(canvas, bytes, MAX_PROCESSED_BYTES, true);
+        let taken = self.run(canvas, bytes, true);
         self.scene.wrote(canvas.take_written());
         (taken, core::mem::take(&mut self.events))
     }
 
-    /// Processes `bytes`, after any macro still expanding, until they end, `limit` bytes have
-    /// been processed (macro expansion counted), drawing could not be paid for, or, with
-    /// `stop_at_wait`, a WAIT ran. Returns how many of `bytes` were taken.
-    fn run(&mut self, surface: &mut dyn Surface, bytes: &[u8], limit: usize, stop_at_wait: bool) -> usize {
-        self.metered(surface, |terminal, surface| terminal.read(surface, bytes, limit, stop_at_wait))
+    /// Processes `bytes`, after any macro still expanding, until they end, drawing or a byte a
+    /// macro expands to could not be paid for, or, with `stop_at_wait`, a WAIT ran. Returns how
+    /// many of `bytes` were taken.
+    pub(crate) fn run(&mut self, surface: &mut dyn Surface, bytes: &[u8], stop_at_wait: bool) -> usize {
+        self.metered(surface, |terminal, surface| terminal.read(surface, bytes, stop_at_wait))
     }
 
     /// Ends the stream's reading as [`Terminal::finish`] does, paid for as [`Terminal::run`]
@@ -494,7 +492,7 @@ impl Terminal {
     }
 
     /// The body of [`Terminal::run`], drawing through the work allowance.
-    fn read(&mut self, surface: &mut Metered<'_>, bytes: &[u8], limit: usize, stop_at_wait: bool) -> usize {
+    fn read(&mut self, surface: &mut Metered<'_>, bytes: &[u8], stop_at_wait: bool) -> usize {
         if surface.work.stopped() {
             // TODO-6844: drawing stopped at the work limit in an earlier call, and the rest of
             // the stream is passed over, whatever calls it comes in.
@@ -510,19 +508,9 @@ impl Terminal {
             self.started = true;
             self.cursor = self.home_position();
         }
-        self.processed = 0;
         self.waited = false;
         let mut position = 0;
         loop {
-            if self.processed >= limit {
-                self.event(Event::LimitReached);
-                let left = bytes.len().saturating_sub(position);
-                self.refuse(Refusal::ProcessingLimit, left);
-                // What was expanding is abandoned, as it was before the expansion was kept
-                // between calls: the limit ends the work, it does not defer it.
-                self.frames.clear();
-                break;
-            }
             let (byte, depth) = if let Some(&(index, at)) = self.frames.last() {
                 let body = self.macros.get(usize::from(index)).and_then(Option::as_ref);
                 let Some(byte) = body.and_then(|body| body.get(at)).copied() else {
@@ -532,6 +520,10 @@ impl Terminal {
                 if let Some(frame) = self.frames.last_mut() {
                     frame.1 = at.saturating_add(1);
                 }
+                // A byte a macro expands to is paid for before it is processed, so that a
+                // stream's expansion, however its macros nest, is bounded by its allowance
+                // whatever calls it comes in (REQ-7743 item 2; DEC-7745).
+                let _ = surface.work.spend(MACRO_BYTE_WORK);
                 (byte, self.frames.len())
             } else {
                 match bytes.get(position).copied() {
@@ -544,7 +536,10 @@ impl Terminal {
                     None => break,
                 }
             };
-            self.processed = self.processed.saturating_add(1);
+            if surface.work.stopped() {
+                self.stop_at_work(bytes.len().saturating_sub(position));
+                break;
+            }
             if let Some(number) = self.byte(surface, byte, depth)
                 && let index = number.wrapping_sub(FIRST_CODE)
                 && let Some(Some(_)) = self.macros.get(usize::from(index))
@@ -560,14 +555,8 @@ impl Terminal {
                 self.frames.clear();
             }
             if surface.work.stopped() {
-                // TODO-6844: drawing that cannot be paid for ends the stream: the byte whose
-                // drawing stopped and the call's bytes after it are counted, as the processing
-                // limit counts what it leaves, what was expanding is abandoned, and every later
-                // call is passed over too.
-                self.event(Event::WorkLimitReached);
-                let left = bytes.len().saturating_sub(position);
-                self.refuse(Refusal::WorkLimit, left.saturating_add(1));
-                self.frames.clear();
+                // The byte whose drawing stopped is counted with the call's bytes after it.
+                self.stop_at_work(bytes.len().saturating_sub(position).saturating_add(1));
                 break;
             }
             if core::mem::take(&mut self.waited) && stop_at_wait {
@@ -575,6 +564,15 @@ impl Terminal {
             }
         }
         position
+    }
+
+    /// Work that cannot be paid for ends the stream (TODO-6844): `left` bytes of the call are
+    /// counted as refused, what was expanding is abandoned, and every later call is passed over
+    /// too.
+    fn stop_at_work(&mut self, left: usize) {
+        self.event(Event::WorkLimitReached);
+        self.refuse(Refusal::WorkLimit, left);
+        self.frames.clear();
     }
 
     /// The border's colour-map entry: the area of the screen outside the display area, which the
@@ -2552,16 +2550,18 @@ mod tests {
 
     #[test]
     fn self_invoking_macros_stop_at_the_depth_limit() {
-        // Macro 2/1 invokes itself: expansion stops at MAX_MACRO_DEPTH, without the budget.
+        // Macro 2/1 invokes itself: expansion stops at MAX_MACRO_DEPTH, its 32 bytes paid for
+        // well within the allowance.
         let bytes = [ESC, 0x2E, 0x20, 0x7A, DEF_MACRO, 0x21, SS2, 0x21, END, SS2, 0x21];
         let (terminal, _, events) = run(&bytes);
-        assert!(!events.contains(&Event::LimitReached));
-        assert!(terminal.processed < 1000);
+        assert!(!events.contains(&Event::WorkLimitReached));
+        assert!(terminal.work_spent() < 1000, "{}", terminal.work_spent());
     }
 
     #[test]
-    fn exponential_macros_stop_at_the_processing_budget() {
-        // Each of 16 macros invokes the next one 60 times: far beyond the budget, which stops it.
+    fn exponential_macros_stop_at_the_work_allowance() {
+        // Each of 16 macros invokes the next one 60 times: far beyond what the allowance pays
+        // for at MACRO_BYTE_WORK a byte expanded, which stops it.
         let mut bytes = vec![ESC, 0x2E, 0x20, 0x7A];
         for number in 0x21..0x31u8 {
             bytes.extend_from_slice(&[DEF_MACRO, number]);
@@ -2571,7 +2571,7 @@ mod tests {
         }
         bytes.extend_from_slice(&[DEF_MACRO, 0x31, b'x', END, SS2, 0x21]);
         let (_, _, events) = run(&bytes);
-        assert!(events.contains(&Event::LimitReached));
+        assert!(events.contains(&Event::WorkLimitReached));
     }
 
     #[test]

@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use super::{FIRST_CODE, Terminal};
 use crate::Error;
 use crate::limits::{
-    LAYERS, MAX_ANIMATED_OBJECTS, MAX_COMPOSE_WORK, MAX_FRAME_NUMBER, MAX_LABEL_BYTES, MAX_OBJECT_BYTES,
-    MAX_OBJECT_FRAMES, MAX_OBJECTS, RASTER_HEIGHT, RASTER_WIDTH,
+    LAYERS, MAX_ANIMATED_OBJECTS, MAX_COMPOSE_WORK, MAX_FRAME_NUMBER, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECTS,
+    RASTER_HEIGHT, RASTER_WIDTH,
 };
 use crate::surface::{Canvas, Rect, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
@@ -540,7 +540,9 @@ impl Terminal {
         self.exchange_definitions(&mut state);
         state.frames.push((index, 0));
         state.work = *work;
-        state.run(window, &[], MAX_OBJECT_BYTES, false);
+        // Every byte the macro expands to is paid from `work` with its drawing
+        // (`MACRO_BYTE_WORK`), so the compose work bounds it (DEC-7745).
+        state.run(window, &[], false);
         state.end(window);
         *work = state.work;
         self.exchange_definitions(&mut state);

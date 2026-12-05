@@ -30,8 +30,8 @@ fn terminal_reading(bytes: &[u8]) -> (Terminal, Vec<Event>) {
     (terminal, events)
 }
 
-/// The stream of `exponential_macros_stop_at_the_processing_budget`: sixteen macros, each
-/// calling the next sixty times, far past `MAX_PROCESSED_BYTES`.
+/// The stream of `exponential_macros_stop_at_the_work_allowance`: sixteen macros, each calling
+/// the next sixty times, far past what the work allowance pays for.
 fn exponential_macros() -> Vec<u8> {
     let mut bytes = MACROS_INTO_G2.to_vec();
     for number in 0x21..0x31u8 {
@@ -45,14 +45,15 @@ fn exponential_macros() -> Vec<u8> {
 }
 
 #[test]
-fn a_stream_past_the_processing_limit_is_refused_by_both() {
+fn a_stream_past_its_work_allowance_is_refused_by_both() {
     let bytes = exponential_macros();
     let (terminal, terminal_events) = terminal_reading(&bytes);
     let mut validator = Validator::new();
     let events = validator.feed(&bytes);
-    assert!(events.contains(&Event::LimitReached));
+    assert!(events.contains(&Event::WorkLimitReached));
     assert_eq!(events, terminal_events);
-    assert!(validator.diagnostics().count(Refusal::ProcessingLimit) > 0);
+    assert!(validator.diagnostics().count(Refusal::WorkLimit) > 0);
+    assert_eq!(validator.work_spent(), terminal.work_spent());
     assert_eq!(*validator.diagnostics(), terminal.diagnostics());
 }
 

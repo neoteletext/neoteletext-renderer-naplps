@@ -376,12 +376,13 @@ fn an_objects_macro_calls_other_macros_and_an_undefined_macro_draws_nothing() {
 }
 
 #[test]
-fn an_objects_drawing_stops_at_its_byte_limit() {
-    // ANIM-11, ANIM-16: MAX_OBJECT_BYTES processed, macro expansion counted. Macro 2/1 calls
-    // 2/2 sixty times, 2/2 calls 2/3 sixty times and 2/3 calls 2/4 sixty times: 216,000 calls,
-    // within the stream's limit and far beyond an object's; the rectangle follows the calls.
+fn an_objects_drawing_stops_at_its_compose_work() {
+    // ANIM-11, TODO-6844, DEC-7745: every byte an object's macro expands to is paid from the
+    // compose work, MAX_COMPOSE_WORK. Macro 2/1 calls 2/2 sixty times, 2/2 calls 2/3 sixty times,
+    // 2/3 calls 2/4 sixty times and 2/4 calls 2/5 sixty times: 12,960,000 calls, far past what
+    // a composing pays for; the rectangle follows the calls.
     let mut stream = vec![];
-    for code in 0x21..0x24u8 {
+    for code in 0x21..0x25u8 {
         let mut body = vec![ESC, 0x2E, 0x20, 0x7A];
         for _ in 0..60 {
             body.extend([SS2, code + 1]);
@@ -391,17 +392,31 @@ fn an_objects_drawing_stops_at_its_byte_limit() {
         }
         stream.extend(define(code, &body));
     }
-    stream.extend(define(0x24, &[0x00]));
+    stream.extend(define(0x25, &[0x00]));
     let mut page = Page::new(&stream);
     page.terminal.set_objects(&[macro_object(1, 0x21, 10, 10)]).unwrap();
     page.compose();
     assert_eq!(count(&page.presented, 3), 0, "the object's drawing stopped before the rectangle");
-    // The stream's own limit and events are untouched by an object's: called in the stream,
-    // the same macro reaches its rectangle and reports nothing.
-    let events = page.terminal.feed(&mut page.background, &[ESC, 0x2E, 0x20, 0x7A, SS2, 0x21]);
-    let finished = page.terminal.finish(&mut page.background);
-    assert_eq!((events, finished), (Vec::new(), Vec::new()));
-    assert!(count(&page.background, 3) > 0);
+    assert!(page.terminal.compose_work().1, "stopped at the compose work");
+}
+
+#[test]
+fn an_object_whose_macro_runs_20000_bytes_is_drawn_whole() {
+    // DEC-7745: no count of an object's bytes, only its compose work. Macro 2/1 calls 2/2 sixty
+    // times, each call running 340 bytes that draw nothing: 20,400 bytes expanded before the
+    // rectangle, past the 16,384 an object once processed, and well within MAX_COMPOSE_WORK.
+    let mut body = vec![ESC, 0x2E, 0x20, 0x7A];
+    for _ in 0..60 {
+        body.extend([SS2, 0x22]);
+    }
+    body.extend(rectangle(3, 0, 0, 32, 16));
+    let mut stream = define(0x21, &body);
+    stream.extend(define(0x22, &[0x00; 340]));
+    let mut page = Page::new(&stream);
+    page.terminal.set_objects(&[macro_object(1, 0x21, 10, 10)]).unwrap();
+    page.compose();
+    assert!(count(&page.presented, 3) > 0, "the rectangle after the calls is drawn");
+    assert!(!page.terminal.compose_work().1, "within the compose work");
 }
 
 #[test]

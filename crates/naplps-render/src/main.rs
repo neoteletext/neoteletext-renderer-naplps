@@ -244,11 +244,10 @@ fn run() -> Result<(), String> {
             write_picture(out_path, &canvas, &colours, (terminal.border(), terminal.screen_colour()), display)?;
         }
     }
-    if events.contains(&Event::LimitReached) {
-        eprintln!("naplps-render: {page_path}: processing stopped at the limit on bytes processed");
-    }
     if events.contains(&Event::WorkLimitReached) {
-        eprintln!("naplps-render: {page_path}: drawing stopped at the limit on pixel work");
+        eprintln!(
+            "naplps-render: {page_path}: drawing stopped at the limit on work (pixels drawn and macro bytes expanded)"
+        );
     }
     Ok(())
 }

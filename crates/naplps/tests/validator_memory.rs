@@ -42,7 +42,7 @@ fn validators_hold_no_more_than_they_report_and_the_bound() {
     for _ in 0..VALIDATORS {
         let mut validator = Validator::new();
         let events = validator.feed(&stream);
-        assert!(!events.contains(&Event::LimitReached), "the stream is read whole");
+        assert!(!events.contains(&Event::WorkLimitReached), "the stream is read whole");
         validators.push(validator);
     }
     let grown = resident_bytes().saturating_sub(before);

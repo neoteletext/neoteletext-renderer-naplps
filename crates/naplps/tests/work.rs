@@ -26,6 +26,8 @@ use naplps::{
 const PALETTE_BITS: u32 = 4;
 /// SO: the PDI set into use (section 4.3).
 const SO: u8 = 0x0E;
+/// SI: the text set into use (section 4.3).
+const SI: u8 = 0x0F;
 /// POINT SET, absolute (ANSI X3.110-1983 section 5.3.3.1).
 const POINT_SET: u8 = 0x24;
 /// RECTANGLE (FILLED) from the drawing point (section 5.3.3.4).
@@ -160,8 +162,9 @@ fn a_megabyte_of_whole_screen_fills_stops_at_the_allowance() {
 #[test]
 fn a_macro_repeating_fills_stops_at_the_allowance() {
     let stream = macro_calls();
-    // The processing limit counts every byte the macros run: a fill is eight of them.
-    let old_fills = u32::try_from(naplps::limits::MAX_PROCESSED_BYTES / fill().len()).unwrap();
+    // The old processing limit, 4,000,000 bytes a call, counted every byte the macros ran: a
+    // fill is eight of them.
+    let old_fills = u32::try_from(4_000_000 / fill().len()).unwrap();
     stops_at_the_allowance("a macro of fills called again and again", &stream, old_fills);
 }
 
@@ -184,6 +187,53 @@ fn a_stream_in_pieces_spends_no_more_than_its_allowance() {
     assert!(terminal.diagnostics().count(Refusal::WorkLimit) > 0);
     assert_eq!(*validator.diagnostics(), terminal.diagnostics());
     assert!(elapsed < DRAWING_BUDGET * 2, "drawn and validated in {elapsed:?}");
+}
+
+/// DEC-7745: the bytes a macro expands to are paid from the work allowance, so a stream whose
+/// macros expand far past what it can pay stops at the same work, the same picture and the same
+/// refusals whether it is fed in one call or in a thousand. Each call of macro 2/1 expands,
+/// through fifteen levels of sixty calls, to a hundred bytes that draw nothing and a character,
+/// and the stream calls it a thousand times. The old cap of 4,000,000 bytes a call stopped the
+/// one call early and let each of a thousand calls run as far again.
+#[test]
+fn a_self_expanding_stream_stops_at_the_same_work_in_one_call_or_a_thousand() {
+    let mut stream = vec![SI];
+    stream.extend(DESIGNATE_MACROS_AS_G2);
+    for number in 0x21..0x30u8 {
+        stream.extend([DEF_MACRO, number]);
+        for _ in 0..60 {
+            stream.extend([SS2, number + 1]);
+        }
+        stream.push(END);
+    }
+    stream.extend([DEF_MACRO, 0x30]);
+    stream.extend([0x00; 100]);
+    stream.extend([b'A', END]);
+    for _ in 0..1000 {
+        stream.extend([SS2, 0x21]);
+    }
+    let whole = {
+        let mut canvas = receiver_canvas();
+        let mut terminal = receiver();
+        let mut events = terminal.feed(&mut canvas, &stream);
+        events.extend(terminal.finish(&mut canvas));
+        (terminal.work_spent(), terminal.diagnostics(), canvas, events.contains(&Event::WorkLimitReached))
+    };
+    let pieces = {
+        let mut canvas = receiver_canvas();
+        let mut terminal = receiver();
+        let mut stopped = false;
+        for piece in stream.chunks(stream.len().div_ceil(1000)) {
+            stopped |= terminal.feed(&mut canvas, piece).contains(&Event::WorkLimitReached);
+        }
+        stopped |= terminal.finish(&mut canvas).contains(&Event::WorkLimitReached);
+        (terminal.work_spent(), terminal.diagnostics(), canvas, stopped)
+    };
+    println!("a self-expanding stream: {} units spent in one call, {} in a thousand", whole.0, pieces.0);
+    assert!(whole.3, "the work limit is reached");
+    assert_eq!(whole.0, pieces.0, "the same work spent");
+    assert_eq!(whole.1, pieces.1, "the same refusals");
+    assert!(whole.2 == pieces.2, "the same picture");
 }
 
 /// TODO-6844: the most objects a sub-page may have, each a macro of 512 whole-screen fills

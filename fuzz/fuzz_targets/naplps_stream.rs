@@ -34,10 +34,15 @@ const PALETTE_BITS: u32 = 4;
 /// The most bytes of one piece, less one: pieces of 1 to 64 bytes.
 const PIECE_SPAN: u8 = 64;
 /// The most calls of `feed_until_wait` a stream can need: a call takes a byte of the stream,
-/// or goes on with a macro a WAIT stopped, whose bytes count toward the limit on bytes
-/// processed. More calls than this means feeding does not finish.
-const fn most_calls(stream: &[u8]) -> usize {
-    stream.len().saturating_add(naplps::limits::MAX_PROCESSED_BYTES)
+/// or goes on with a macro a WAIT stopped, whose bytes are each paid for from the stream's work
+/// allowance (`MACRO_BYTE_WORK`), at most `WORK_CAP` and `WORK_PER_BYTE` for each byte of the
+/// stream. More calls than this means feeding does not finish.
+fn most_calls(stream: &[u8]) -> usize {
+    use naplps::limits::{MACRO_BYTE_WORK, WORK_CAP, WORK_PER_BYTE};
+    let length = u64::try_from(stream.len()).unwrap_or(u64::MAX);
+    let earned = WORK_CAP.saturating_add(WORK_PER_BYTE.saturating_mul(length));
+    let expanded = usize::try_from(earned / MACRO_BYTE_WORK).unwrap_or(usize::MAX);
+    stream.len().saturating_add(expanded)
 }
 
 /// A terminal as each way of feeding starts with: the repository's own font, so that text is

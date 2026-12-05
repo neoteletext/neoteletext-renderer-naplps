@@ -6,9 +6,6 @@
 pub const MAX_MACRO_DEPTH: usize = 16;
 /// Bytes all macro definitions together may hold.
 pub const MAX_ALL_MACRO_BYTES: usize = 65_536;
-/// Bytes processed by one call of `feed` or `finish`, counting macro expansion, before
-/// processing stops and the limit is reported.
-pub const MAX_PROCESSED_BYTES: usize = 4_000_000;
 /// Data bytes one PDI may carry; more are dropped (section 5.3.1: the standard sets no limit,
 /// but a polygon of 4096 vertices at 8 bytes each fits).
 pub const MAX_PDI_BYTES: usize = 32_768;
@@ -97,6 +94,16 @@ pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// of a screen besides, while 64 objects whose macros each fill the screen many times over can
 /// no longer make one composing take seconds.
 pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
+/// Work units each byte a macro expands to costs, paid from the stream's allowance (or, in an
+/// object's macro, from [`MAX_COMPOSE_WORK`]) before the byte is processed: what bounds macro
+/// expansion, which 16 levels of nesting would otherwise make exponential in the stream's
+/// length, the same whatever calls the stream comes in (REQ-7743 item 2: processor time,
+/// measured as work; DEC-7745). It replaced a cap of 4,000,000 bytes processed in each call,
+/// which a stream fed in more calls multiplied. Measured on 4 December 2026 on oldvga (Intel
+/// Core i3-4130, `x86_64` Linux, a release build): a byte of expansion that draws nothing takes
+/// 9.9 nanoseconds, a unit of drawing 23 (text) to 36 (whole-screen fills), so a byte costs
+/// less than one unit and is charged one.
+pub const MACRO_BYTE_WORK: u64 = 1;
 /// Blink processes at once (Dillon, BLINK: at least 16).
 pub const MAX_BLINKS: usize = 32;
 /// Width or height of a canvas.
@@ -121,9 +128,6 @@ pub const MAX_OBJECT_FRAMES: usize = 16;
 /// composing only when `Terminal::pending` is within it or a tick has passed with nothing
 /// painted.
 pub const MAX_ANIMATION_PIXELS_PER_TICK: u64 = RASTER_WIDTH as u64 * RASTER_HEIGHT as u64 / 2;
-/// Bytes processed in drawing one object, macro expansion counted; past it the object's drawing
-/// stops (ANIM-11, ANIM-16).
-pub const MAX_OBJECT_BYTES: usize = 16_384;
 /// The highest frame number the animation state holds (ANIM-6: 0 to 15).
 pub const MAX_FRAME_NUMBER: u8 = 15;
 /// Ticks of the presentation clock in a tenth of a second, the unit of WAIT and BLINK intervals

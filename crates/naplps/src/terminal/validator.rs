@@ -5,7 +5,7 @@ use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use super::{CODES, Diagnostics, Event, Terminal};
-use crate::limits::{MAX_CANVAS_SIDE, MAX_PROCESSED_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
+use crate::limits::{MAX_CANVAS_SIDE, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
 use crate::surface::{DISPLAY_HEIGHT_DENOMINATOR, DISPLAY_HEIGHT_NUMERATOR, Surface};
 use crate::{BitmapSet, Error, StrokeFont};
 
@@ -50,8 +50,8 @@ impl Surface for Discard {
 /// Reads a NAPLPS stream exactly as [`Terminal::feed`] reads it, with no canvas (PAR-15): the
 /// same parser and the same handling of definitions (a validator holds a [`Terminal`] and runs
 /// its own reading of the bytes, drawing onto a surface that keeps nothing), so the same macros,
-/// DRCS characters and textures are defined, the same bytes are processed under the same
-/// [`MAX_PROCESSED_BYTES`], and the same [`Diagnostics`] and [`Event`]s result, whatever the
+/// DRCS characters and textures are defined, the same bytes are processed and paid for under
+/// the same work allowance, and the same [`Diagnostics`] and [`Event`]s result, whatever the
 /// stream. A server checks many streams with it at a memory cost that does not depend on the
 /// picture's size.
 ///
@@ -151,9 +151,9 @@ impl Validator {
     }
 
     /// Reads `bytes` as [`Terminal::feed`] reads them, drawing nothing, and returns the same
-    /// events: WAIT, BEL and the processing limit.
+    /// events: WAIT, BEL and the work limit.
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
-        self.terminal.run(&mut self.surface, bytes, MAX_PROCESSED_BYTES, false);
+        self.terminal.run(&mut self.surface, bytes, false);
         core::mem::take(&mut self.terminal.events)
     }
 
