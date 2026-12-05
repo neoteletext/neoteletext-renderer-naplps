@@ -78,7 +78,7 @@ pub use raster::{FillPattern, LineTexture};
 pub use surface::{Canvas, Rect, dot_scale, raster_dot, raster_shift};
 pub use teletext::{TELETEXT_SET_COUNT, TELETEXT_SETS};
 pub use terminal::{
-    Animation, CharSet, Diagnostics, Event, Look, Object, ObjectKind, REFUSAL_KINDS, Refusal, Terminal, Validator,
+    Act, Animation, CharSet, Diagnostics, Event, Look, Object, ObjectKind, REFUSAL_KINDS, Refusal, Terminal, Validator,
 };
 
 /// What can go wrong outside drawing itself.

@@ -4,7 +4,7 @@
 use alloc::sync::Arc;
 use alloc::vec::Vec;
 
-use super::{CODES, Diagnostics, Event, Terminal};
+use super::{Act, CODES, Diagnostics, Event, Terminal};
 use crate::limits::{MAX_CANVAS_SIDE, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
 use crate::surface::{DISPLAY_HEIGHT_DENOMINATOR, DISPLAY_HEIGHT_NUMERATOR, Surface};
 use crate::{BitmapSet, Error, StrokeFont};
@@ -155,6 +155,16 @@ impl Validator {
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Event> {
         self.terminal.run(&mut self.surface, bytes, false);
         core::mem::take(&mut self.terminal.events)
+    }
+
+    /// Reads `bytes` as [`Validator::feed`] does, and returns besides the events what the
+    /// stream's own bytes made the terminal do, in order ([`Act`]): at most one act a byte of
+    /// `bytes`. A sender reads a fragment of NAPLPS it is given with it before placing the
+    /// fragment in its own stream, and refuses what it does not allow there.
+    pub fn feed_reading(&mut self, bytes: &[u8]) -> (Vec<Event>, Vec<Act>) {
+        self.terminal.acts = Some(Vec::new());
+        let events = self.feed(bytes);
+        (events, self.terminal.acts.take().unwrap_or_default())
     }
 
     /// Ends the stream as [`Terminal::finish`] does: runs a PDI still collecting its operands,
