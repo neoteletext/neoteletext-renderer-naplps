@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use super::{FIRST_CODE, Terminal};
 use crate::Error;
 use crate::limits::{
-    LAYERS, MAX_COMPOSE_WORK, MAX_FRAME_NUMBER, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES,
-    RASTER_HEIGHT, RASTER_WIDTH, object_state_bytes,
+    LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
+    object_state_bytes,
 };
 use crate::surface::{Canvas, Rect, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
@@ -105,7 +105,7 @@ pub struct Object {
     pub pressed: u8,
     /// The alternative look's macro code, or 0 for none.
     pub alternative: u8,
-    /// A macro object: 1 to 16 macro codes, one a frame. A region: none.
+    /// A macro object: 1 to [`MAX_OBJECT_FRAMES`] macro codes, one a frame. A region: none.
     pub frames: Vec<u8>,
     /// What a screen reader says for the object (DEC-6638 item 6, row 6.1): plain text of at
     /// most [`MAX_LABEL_BYTES`] bytes, or empty for none. The renderer never draws it; the
@@ -334,11 +334,11 @@ impl Terminal {
     }
 
     /// Sets the whole animation state of object `number` (ANIM-6). Returns false, changing
-    /// nothing, when there is no such object or the state names a layer above 3 or a frame
-    /// above 15.
+    /// nothing, when there is no such object or the state names a layer above 3.
     pub fn set_animation(&mut self, number: u16, animation: Animation) -> bool {
-        let in_range = animation.layer.is_none_or(|layer| layer < LAYERS)
-            && animation.frame.is_none_or(|frame| frame <= MAX_FRAME_NUMBER);
+        // Every frame number the state's byte holds is one (MAX_FRAME_NUMBER); a frame past an
+        // object's last shows its last (ANIM-14).
+        let in_range = animation.layer.is_none_or(|layer| layer < LAYERS);
         if !in_range || self.object(number).is_none() {
             return false;
         }

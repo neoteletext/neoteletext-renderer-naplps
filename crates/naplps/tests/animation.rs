@@ -428,6 +428,24 @@ fn most_objects_that_fit() -> usize {
 }
 
 #[test]
+fn an_object_of_seventeen_frames_shows_its_seventeenth() {
+    // DEC-7745: the frames are as many as the one-byte frame number names, 256, not 16; the
+    // animation state's frame 16 is taken.
+    let mut object = macro_object(1, 0x20, 0, 0);
+    object.frames = (0x20..0x31).collect();
+    assert_eq!(object.frames.len(), 17);
+    let mut terminal = Terminal::new(4);
+    assert_eq!(terminal.set_objects(&[object.clone()]), Ok(()));
+    assert!(terminal.set_animation(1, Animation { frame: Some(16), ..Animation::default() }));
+    assert_eq!(terminal.animation(1).and_then(|state| state.frame), Some(16));
+    // The longest list a frame number can name, and one more refused.
+    object.frames = vec![0x20; MAX_OBJECT_FRAMES];
+    assert_eq!(terminal.set_objects(&[object.clone()]), Ok(()));
+    object.frames.push(0x20);
+    assert_eq!(terminal.set_objects(&[object]), Err(Error::Object(0)));
+}
+
+#[test]
 fn sixty_five_small_objects_are_accepted() {
     // One past the 64 a count once allowed (DEC-7745): 65 objects of one frame fit the bytes.
     let objects: Vec<Object> = (1..=65).map(|number| macro_object(number, 0x20, 0, 0)).collect();
@@ -493,7 +511,7 @@ fn replacing_the_objects_forgets_their_animation_state() {
     assert_eq!(page.terminal.animation(1), Some(moved));
     assert!(!page.terminal.set_animation(7, moved), "a target that does not exist");
     assert!(!page.terminal.set_animation(1, Animation { layer: Some(4), ..moved }));
-    assert!(!page.terminal.set_animation(1, Animation { frame: Some(16), ..moved }));
+    assert!(page.terminal.set_animation(1, Animation { frame: Some(255), ..moved }), "every frame the byte holds");
     page.terminal.set_objects(&objects).unwrap();
     assert_eq!(page.terminal.animation(1), None);
     page.compose();

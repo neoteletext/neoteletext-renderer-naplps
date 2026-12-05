@@ -128,18 +128,20 @@ pub const MAX_CANVAS_SIDE: u32 = 4096;
 /// Layers of a page, drawn in this order: 0 the background (the stream's picture), 1 the scene,
 /// 2 the sprites, 3 the overlay (ANIM-12).
 pub const LAYERS: u8 = 4;
-/// Objects of a page cycling through their frames at once (ANIM-14). The renderer keeps no
-/// clock and so no cycle: the caller that plays cycles holds a page to this.
-pub const MAX_CYCLING_OBJECTS: usize = 16;
-/// Frames of one object (ANIM-14).
-pub const MAX_OBJECT_FRAMES: usize = 16;
+/// Frames of one object (ANIM-14): as many as the one-byte frame number of the animation state
+/// can name, [`MAX_FRAME_NUMBER`] + 1, so that no frame is held that can never be shown
+/// (REQ-7743 item 4: the format's one-byte frame number). The frames are held, and charged to
+/// [`MAX_OBJECT_STATE_BYTES`], at their length. It replaced 16 (DEC-7745).
+pub const MAX_OBJECT_FRAMES: usize = MAX_FRAME_NUMBER as usize + 1;
 /// Pixels repainted for animation in one tick: half of the teletext raster, 120,000, the same as
 /// a teletext page's (ANIM-16, RAS-1). The caller with the clock holds a page to it, by
 /// composing only when `Terminal::pending` is within it or a tick has passed with nothing
 /// painted.
 pub const MAX_ANIMATION_PIXELS_PER_TICK: u64 = RASTER_WIDTH as u64 * RASTER_HEIGHT as u64 / 2;
-/// The highest frame number the animation state holds (ANIM-6: 0 to 15).
-pub const MAX_FRAME_NUMBER: u8 = 15;
+/// The highest frame number the animation state holds: the byte it is held in, which the
+/// engine's rule-table `MAX_FRAME` is widened to (TODO-7749; ANIM-6). REQ-7743 item 4. It was 15
+/// (DEC-7745).
+pub const MAX_FRAME_NUMBER: u8 = u8::MAX;
 /// Ticks of the presentation clock in a tenth of a second, the unit of WAIT and BLINK intervals
 /// (ANSI X3.110-1983 sections 5.3.2.8 and 5.3.2.7; ANIM-1: 60 ticks a second).
 pub const TENTH_TICKS: u32 = 6;

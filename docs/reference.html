@@ -1158,11 +1158,11 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>Frames of one object</td>
-<td>16</td>
+<td>256, as many as the one-byte frame number names (16 before 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Objects cycling at once</td>
-<td>16, held by the caller that plays cycles</td>
+<td>Any; the caller with the clock paces their repainting by its repaint meter (the count of 16 was removed on 4 December 2026)</td>
 </tr>
 <tr>
 <td>Bytes processed in drawing one object, with expansion</td>
@@ -1310,7 +1310,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td><code>frame &lt;n&gt; &lt;f&gt;</code></td>
-<td>Show frame f, 0 to 15, and stop a cycle.</td>
+<td>Show frame f, 0 to 255, and stop a cycle.</td>
 </tr>
 <tr>
 <td><code>cycle &lt;n&gt; &lt;first&gt; &lt;last&gt; &lt;period&gt; [once]</code></td>
@@ -1381,7 +1381,7 @@ let colours = terminal.palette().at(0);               // the colour map, blinks 
 </tr>
 <tr>
 <td>frames</td>
-<td>a macro object: 1 to 16 macro codes, <code>20</code> to <code>7F</code>; frame 0 is shown at first</td>
+<td>a macro object: 1 to 256 macro codes, <code>20</code> to <code>7F</code>; frame 0 is shown at first</td>
 </tr>
 <tr>
 <td>cover</td>
