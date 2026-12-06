@@ -8,3 +8,6 @@ tmp/
 *.key
 *.bak*
 __pycache__/
+# The samples pipeline's converted copies and their previews (samples/pipeline.sh widen).
+samples/*/out/*.960x540.nap
+samples/*/out/*-960x540.png
