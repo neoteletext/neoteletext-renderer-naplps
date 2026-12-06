@@ -46,7 +46,7 @@ pub fn naplps_widen(data: &[u8]) {
     let font = stroke_font();
     let Ok(widened) = naplps::widen::widen(data, font.as_ref()) else { return };
     assert!(widened.stream.len() <= MAX_PICTURE_STREAM_BYTES, "the result is {} bytes", widened.stream.len());
-    let cropped = naplps::widen::crop_bands(&widened.stream, font.as_ref());
+    let cropped = naplps::widen::crop_bands(&widened.stream, font.as_ref(), None);
     if let Some(cropped) = &cropped {
         assert!(cropped.len() <= MAX_PICTURE_STREAM_BYTES, "the cropped result is {} bytes", cropped.len());
     }

@@ -87,25 +87,41 @@ fn drawing_beyond_the_old_screen_shows_in_the_bands() {
     assert!(!report.contains("band pixels not the background: 0"), "{report}");
 }
 
-#[test]
-fn crop_paints_the_bands_in_the_background() {
-    // The rectangle of the test above, cropped to the old screen.
-    let base = folder("crop");
+/// Converts the rectangle of the test above, drawn into the right band, with `crop`.
+fn convert_cropped(name: &str, crop: &[&str]) -> (Output, String) {
+    let base = folder(name);
     let page = base.join("page.nap");
     let mut bytes = vec![SO];
     bytes.extend(rectangle(1, 192, 32, 128, 32));
     fs::write(&page, &bytes).unwrap();
     let output = Command::new(env!("CARGO_BIN_EXE_naplps-render"))
         .arg("convert")
-        .arg("--crop")
+        .args(crop)
         .arg(&page)
         .arg(base.join("converted.nap"))
         .output()
         .unwrap();
-    let report = String::from_utf8(output.stdout).unwrap();
+    let report = String::from_utf8(output.stdout.clone()).unwrap();
+    (output, report)
+}
+
+#[test]
+fn crop_paints_the_bands_in_the_background() {
+    let (output, report) = convert_cropped("crop", &["--crop"]);
     assert_eq!(output.status.code(), Some(0), "{report}");
     assert!(report.contains("cropped: the side bands painted in the page's background at the end"), "{report}");
     assert!(report.contains("band pixels not the background: 0"), "{report}");
+}
+
+#[test]
+fn crop_entry_paints_the_bands_in_that_entry() {
+    let (output, report) = convert_cropped("crop-entry", &["--crop-entry", "2"]);
+    assert_eq!(output.status.code(), Some(0), "{report}");
+    assert!(report.contains("cropped: the side bands painted in colour-map entry 2 at the end"), "{report}");
+    // Counted against entry 2's colour, which the bands are wholly.
+    assert!(report.contains("band pixels not the background: 0"), "{report}");
+    let (output, report) = convert_cropped("crop-entry-outside", &["--crop-entry", "16"]);
+    assert_eq!(output.status.code(), Some(1), "a 16-entry map has no entry 16: {report}");
 }
 
 /// What one conversion's report says.

@@ -343,7 +343,7 @@ fn cropping_paints_the_bands_and_keeps_the_old_screen() {
     let original = into_the_bands();
     let widened = converted(&original);
     assert!(compare(&original, &widened.stream).band > 0, "the picture draws into the bands");
-    let cropped = crop_bands(&widened.stream, Some(&font())).expect("the stream can be cropped");
+    let cropped = crop_bands(&widened.stream, Some(&font()), None).expect("the stream can be cropped");
     assert!(cropped.starts_with(&widened.stream), "the crop follows the stream");
     assert!(draws_clean(&cropped));
     let uncropped_found = compare(&original, &widened.stream);
@@ -374,5 +374,22 @@ fn cropping_paints_the_bands_and_keeps_the_old_screen() {
 fn a_stream_ending_inside_a_definition_is_not_cropped() {
     let mut stream = converted(&shapes()).stream;
     stream.extend([DEF_MACRO, 0x21, SO]);
-    assert_eq!(crop_bands(&stream, Some(&font())), None);
+    assert_eq!(crop_bands(&stream, Some(&font()), None), None);
+}
+
+#[test]
+fn cropping_in_an_entry_paints_the_bands_in_its_colour() {
+    let widened = converted(&into_the_bands());
+    // Entry 6 is not the background's: its colour is the power-up map's, which no command here changes.
+    let cropped = crop_bands(&widened.stream, Some(&font()), Some(6)).expect("the stream can be cropped in entry 6");
+    let receiver = (960, 540);
+    let (after, background) = drawn(&cropped, receiver, UnitScreenView::NEOTELETEXT);
+    let band = after[(270 * receiver.0) as usize];
+    assert_ne!(band, background, "the band is not the background");
+    for y in 0..receiver.1 {
+        for x in (0..=133).chain(827..960) {
+            assert_eq!(after[(y * receiver.0 + x) as usize], band, "dot ({x}, {y}) of a band");
+        }
+    }
+    assert_eq!(crop_bands(&widened.stream, Some(&font()), Some(16)), None, "a 16-entry map has no entry 16");
 }

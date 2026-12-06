@@ -3,12 +3,13 @@
 //! verifies the result by drawing both.
 //!
 //! ```text
-//! naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] [--crop] IN OUT
+//! naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] [--crop | --crop-entry N] IN OUT
 //! ```
 //!
 //! `--crop` crops the result to the old screen with [`naplps::widen::crop_bands`]: the side
 //! bands are painted in the page's background after everything the picture draws, for a
-//! picture whose composition ends at the old screen's edge.
+//! picture whose composition ends at the old screen's edge. `--crop-entry N` crops in the
+//! colour-map entry N instead, for a picture whose cleared background PP3 never showed.
 //!
 //! **Verification by drawing** (DEC-7716 item 15). The original is drawn in PP3's view on a
 //! canvas of 1,382 by 1,080, which shows the old visible unit screen at the converted picture's
@@ -17,8 +18,8 @@
 //! 268.8 and 1,651.2), are compared with the original's 1,382, pixel by pixel in colour. The
 //! report gives the share of pixels that differ, the mean square error over the three primaries
 //! (0 to 65,025), and the pixels of the side bands, columns 0 to 263 and 1,656 to 1,919 (two
-//! dots beyond each edge of the old screen), that are not the page's background: drawing the
-//! old screen never showed. `--compare` writes the
+//! dots beyond each edge of the old screen), that are not the page's background (with
+//! `--crop-entry`, that entry's colour): drawing the old screen never showed. `--compare` writes the
 //! two drawings side by side at half size, for looking at.
 //!
 //! The exit status is 0 when the picture was converted, 1 when [`naplps::widen`] refused it
@@ -36,7 +37,7 @@ use naplps::{Canvas, Rgb, StrokeFont, Terminal, UnitScreenView};
 use crate::DEFAULT_PALETTE_BITS;
 
 /// The usage line.
-pub const USAGE: &str = "usage: naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] [--crop] IN OUT";
+pub const USAGE: &str = "usage: naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] [--crop | --crop-entry N] IN OUT";
 
 /// The converted picture's canvas: the raster doubled (RAS-11), 1,920 by 1,080.
 const WIDE_WIDTH: u32 = 2 * naplps::limits::RASTER_WIDTH;
@@ -85,7 +86,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
     let mut teletext_path = None;
     let mut report_path = None;
     let mut compare_path = None;
-    let mut crop = false;
+    let mut crop = None;
     let mut operands = Vec::new();
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
@@ -95,7 +96,12 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
             "--teletext" => teletext_path = Some(value("--teletext")?),
             "--report" => report_path = Some(value("--report")?),
             "--compare" => compare_path = Some(value("--compare")?),
-            "--crop" => crop = true,
+            "--crop" => crop = Some(None),
+            "--crop-entry" => {
+                let text = value("--crop-entry")?;
+                let entry = text.parse::<u8>().map_err(|error| format!("--crop-entry {text}: {error}"))?;
+                crop = Some(Some(entry));
+            }
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => operands.push(other.to_owned()),
         }
@@ -118,9 +124,9 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
     let mut report = format!("{in_path}: {} bytes\n", page.len());
     let widened =
         widen::widen(&page, font.as_ref()).map_err(|refused| format!("refused: {refused}")).and_then(|mut widened| {
-            if crop {
-                widened.stream = widen::crop_bands(&widened.stream, font.as_ref())
-                    .ok_or("refused: the side bands cannot be cropped where the stream ends")?;
+            if let Some(entry) = crop {
+                widened.stream = widen::crop_bands(&widened.stream, font.as_ref(), entry)
+                    .ok_or("refused: the side bands cannot be cropped where the stream ends, or in that entry")?;
             }
             Ok(widened)
         });
@@ -128,10 +134,14 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
         Ok(widened) => {
             fs::write(out_path, &widened.stream).map_err(|error| format!("{out_path}: {error}"))?;
             describe(&mut report, &widened);
-            if crop {
-                report.push_str("cropped: the side bands painted in the page's background at the end\n");
+            match crop {
+                Some(None) => report.push_str("cropped: the side bands painted in the page's background at the end\n"),
+                Some(Some(entry)) => {
+                    let _ = writeln!(report, "cropped: the side bands painted in colour-map entry {entry} at the end");
+                }
+                None => {}
             }
-            let drawings = Drawings::new(&page, &widened.stream, font.as_ref(), &sets)?;
+            let drawings = Drawings::new(&page, &widened.stream, font.as_ref(), &sets, crop.flatten())?;
             drawings.verify(&mut report);
             if let Some(path) = &compare_path {
                 drawings.write_side_by_side(path)?;
@@ -195,6 +205,7 @@ impl Drawings {
         widened: &[u8],
         font: Option<&Arc<StrokeFont>>,
         sets: &[Arc<naplps::BitmapSet>],
+        band_entry: Option<u8>,
     ) -> Result<Self, String> {
         let draw =
             |stream: &[u8], width: u32, height: u32, view: UnitScreenView| -> Result<(Canvas, Vec<Rgb>, Rgb), String> {
@@ -210,7 +221,9 @@ impl Drawings {
                 terminal.feed(&mut canvas, stream);
                 terminal.finish(&mut canvas);
                 let colours = terminal.palette().at(0);
-                let background = colours.get(usize::from(terminal.screen_colour())).copied().unwrap_or([0, 0, 0]);
+                // The bands' colour: the background, or the entry they were cropped in.
+                let entry = band_entry.unwrap_or_else(|| terminal.screen_colour());
+                let background = colours.get(usize::from(entry)).copied().unwrap_or([0, 0, 0]);
                 Ok((canvas, colours, background))
             };
         let (original, original_colours, _) = draw(page, ORIGINAL_WIDTH, WIDE_HEIGHT, UnitScreenView::PP3)?;

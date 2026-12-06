@@ -1398,12 +1398,18 @@ const RIGHT_BAND_FIRST_DOT: i64 =
 /// bands shows there what PP3 never showed; cropping is for the pictures whose composition
 /// ends at the old screen's edge (the NAPLPS demonstration channel's band rule).
 ///
-/// `None` when the stream ends where the commands cannot follow it (inside a definition, an
+/// `entry` paints the bands in that colour-map entry instead: for a picture whose cleared
+/// background PP3 never showed, because it covers the whole old screen with a ground of another
+/// colour, so that the bands would stand out from the picture in a colour its author never
+/// saw.
+///
+/// `None` when `entry` is not an entry of the colour map, when the stream ends where the
+/// commands cannot follow it (inside a definition, an
 /// escape sequence, a shift or a control waiting for its byte, or with no G-set holding the PDI
-/// set), when they would not select the background's entry, or when the stream with them would
+/// set), when they would not select the entry, or when the stream with them would
 /// be over [`MAX_PICTURE_STREAM_BYTES`] or stop at the work limit.
 #[must_use]
-pub fn crop_bands(stream: &[u8], font: Option<&Arc<StrokeFont>>) -> Option<Vec<u8>> {
+pub fn crop_bands(stream: &[u8], font: Option<&Arc<StrokeFont>>, entry: Option<u8>) -> Option<Vec<u8>> {
     let size = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
     let mut surface = Geometry {
         width: size(RECEIVER_CANVAS_WIDTH),
@@ -1418,7 +1424,12 @@ pub fn crop_bands(stream: &[u8], font: Option<&Arc<StrokeFont>>) -> Option<Vec<u
     }
     let (before, right, after) = pdi_invocation(&terminal)?;
     let half = if right { RIGHT_HALF } else { 0 };
-    let entry = terminal.screen_colour();
+    let bits = terminal.palette.bits();
+    let entry = match entry {
+        None => terminal.screen_colour(),
+        Some(entry) if u32::from(entry) < 1u32.checked_shl(bits).unwrap_or(u32::MAX) => entry,
+        Some(_) => return None,
+    };
     // TEXTURE: solid fill, no highlight, solid line; the mask size is left as it is.
     let mut commands: Vec<(u8, Vec<u8>)> =
         vec![(TEXTURE, vec![texture_byte(FillPattern::Solid, false, LineTexture::Solid)])];
@@ -1426,7 +1437,6 @@ pub fn crop_bands(stream: &[u8], font: Option<&Arc<StrokeFont>>) -> Option<Vec<u
     // significant bits naming the entry (section 5.3.2.6.1).
     let single_bytes = terminal.domain.single_bytes.clamp(1, 4);
     let width = DATA_BITS.saturating_mul(u32::try_from(single_bytes).unwrap_or(4));
-    let bits = terminal.palette.bits();
     let value = if width >= bits {
         u32::from(entry).wrapping_shl(width.saturating_sub(bits))
     } else {
