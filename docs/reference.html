@@ -1191,7 +1191,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
               [--frames TICKS [--frame-step K] [--script FILE] [--pace BYTES/TICKS]]
               [--teletext ENGINE] [--double] PAGE OUT.ppm
 </code></pre>
-<p>By default it draws the page as NeoTeletext shows it: the 480 by 500 teletext raster, the display area on its lines 20 to 479 (teletext rows 1 to 23, a canvas of 480 by 460), and rows 0 and 24 in the page's background colour (DEC-6857).</p>
+<p>By default it draws the page as NeoTeletext shows it: the 960 by 540 raster, every dot of it the page's, its text grid 80 columns by 27 rows of cells of 12 by 20 dots, and the unit screen's units square on it, so that the raster shows the unit screen from y = 0 up to y = 9/16 (DEC-7715, DEC-7716).</p>
 <table>
 <thead>
 <tr>
@@ -1202,11 +1202,11 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <tbody>
 <tr>
 <td><code>--width</code>, <code>--height</code></td>
-<td>Draw a bare canvas of this size, showing the same display area, instead of the raster; the other side, if not given, is the receiver's (480 by 460). PP3's screen is 640 by 480.</td>
+<td>Draw a bare canvas of this size instead of the raster, showing the unit screen up to y = 25/32 as PP3 does, the raster being its lowest 540 of 750 lines (DEC-7716 item 3); the other side, if not given, is the receiver's (960 by 540). PP3's screen is 640 by 480.</td>
 </tr>
 <tr>
 <td><code>--double</code></td>
-<td>The raster at twice its size, 960 by 1,000, the canvas 960 by 920 at line 40, each raster dot drawn as 2 by 2 pixels. Not with <code>--width</code>, <code>--height</code> or <code>--border</code>.</td>
+<td>The raster at twice its size, 1,920 by 1,080, each raster dot drawn as 2 by 2 pixels. Not with <code>--width</code>, <code>--height</code> or <code>--border</code>.</td>
 </tr>
 <tr>
 <td><code>--palette-bits</code></td>
@@ -1262,7 +1262,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <h3 id="naplps-render-check"><code>naplps-render check</code></h3>
 <pre><code>naplps-render check [--font FILE] [--objects FILE] [--title TEXT] PAGE
 </code></pre>
-<p>The authoring check: it draws the page on the receiver's 480 by 460 canvas with the receiver's renderer and prints, a line each, the page's size; the rectangle it draws on, in raster dots, and its share of the display area; its WAITs; its title; its objects, each with its kind, layer, order, rectangle, frames, detectability and label, and whether it lies wholly off the picture; the bytes passed over, with the offset of the first; and each kind of refusal with its count, then the offset of the first refusal. The last line is <code>result: clean</code> or <code>result: refused</code>.</p>
+<p>The authoring check: it draws the page on the receiver's 960 by 540 canvas with the receiver's renderer and prints, a line each, the page's size; the rectangle it draws on, in raster dots, and its share of the canvas; its WAITs; its title; its objects, each with its kind, layer, order, rectangle, frames, detectability and label, and whether it lies wholly off the picture; the bytes passed over, with the offset of the first; and each kind of refusal with its count, then the offset of the first refusal. The last line is <code>result: clean</code> or <code>result: refused</code>.</p>
 <table>
 <thead>
 <tr>
@@ -1332,9 +1332,9 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </table>
 <p>An operation on an object that does not exist does nothing, and the program says how many did.</p>
 <h3 id="the-library">The library</h3>
-<pre><code class="language-rust">use naplps::{Canvas, Event, StrokeFont, Terminal};
+<pre><code class="language-rust">use naplps::{Canvas, Event, StrokeFont, Terminal, UnitScreenView};
 
-let mut canvas = Canvas::new(640, 480)?;
+let mut canvas = Canvas::new(640, 480, UnitScreenView::PP3)?;
 let mut terminal = Terminal::new(4);             // a 16-entry colour map
 terminal.set_font(StrokeFont::parse(&amp;font_text)?);
 let mut events = terminal.feed(&amp;mut canvas, &amp;page);   // may be called with any piece of a page
@@ -1373,7 +1373,7 @@ let colours = terminal.palette().at(0);               // the colour map, blinks 
 </tr>
 <tr>
 <td>x, y, width, height</td>
-<td>its rectangle in dots of the 480 by 500 teletext raster, from the top left, y downward, the rectangle being dots x to x + width − 1 and lines y to y + height − 1; width 1 to 480, height 1 to 500 (DEC-6853). The display area is lines 20 to 479; nothing is drawn on rows 0 and 24</td>
+<td>its rectangle in dots of the 960 by 540 raster, from the top left, y downward, the rectangle being dots x to x + width − 1 and lines y to y + height − 1; width 1 to 960, height 1 to 540 (DEC-6853, DEC-7716 item 1)</td>
 </tr>
 <tr>
 <td>origin x, origin y</td>
@@ -1406,10 +1406,10 @@ let colours = terminal.palette().at(0);               // the colour map, blinks 
 <p>The receiver keeps, for each object, values that stand in for the object's own while they are set: shown or hidden, position, layer, order, frame and a forced look. Giving a page new objects forgets them all. A frame number beyond an object's frames shows its last. The look drawn is the forced look if there is one, else the pointer's (hover or pressed), else the frame; a look the object does not have leaves the frame.</p>
 <p>The library has no clock, so a <strong>cycle</strong> is the caller's: at each tick it sets the frame that is due. From the tick <code>s</code> after a cycle is asked for, with period <code>p</code> and <code>c</code> frames from <code>first</code> to <code>last</code>, the frame at tick <code>t</code> is <code>first + ((t - s) / p) mod c</code>; a cycle run once shows <code>min(first + (t - s) / p, last)</code> and ends there.</p>
 <h3 id="the-library-s-calls">The library's calls</h3>
-<pre><code class="language-rust">use naplps::{Animation, Canvas, Object, ObjectKind, Player, Terminal};
+<pre><code class="language-rust">use naplps::{Animation, Canvas, Object, ObjectKind, Player, Terminal, UnitScreenView};
 
-let mut page = Canvas::new(480, 460)?;       // the stream draws here: layer 0, raster lines 20 to 479
-let mut shown = Canvas::new(480, 460)?;      // the picture presented
+let mut page = Canvas::new(960, 540, UnitScreenView::NEOTELETEXT)?;   // the stream draws here: layer 0, the whole raster
+let mut shown = Canvas::new(960, 540, UnitScreenView::NEOTELETEXT)?;  // the picture presented
 let mut terminal = Terminal::new(4);
 let mut player = Player::new();
 // player.set_pace(Some(Pace { bytes: 1200, ticks: 600 }));  // paint at 1,200 bits a second
@@ -1460,11 +1460,11 @@ let colours = player.colours(&amp;terminal);             // the colour map, blin
 </tr>
 <tr>
 <td><code>bounds(number)</code></td>
-<td>The object's rectangle in raster dots as its state stands, cut to the raster of 480 by 500; nothing while it is hidden, absent or wholly outside.</td>
+<td>The object's rectangle in raster dots as its state stands, cut to the raster of 960 by 540; nothing while it is hidden, absent or wholly outside.</td>
 </tr>
 <tr>
 <td><code>objects_at(x, y)</code></td>
-<td>The shown, detectable objects whose rectangle holds the raster dot, in drawing order. <code>objects_on_canvas(x, y, width, height)</code> is the same at the dot a canvas pixel's centre lies in (<code>raster_dot</code>).</td>
+<td>The shown, detectable objects whose rectangle holds the raster dot, in drawing order. <code>objects_on_canvas(x, y, width, height, view)</code> is the same at the dot a canvas pixel's centre lies in (<code>raster_dot</code>).</td>
 </tr>
 <tr>
 <td><code>pending(&amp;shown)</code></td>
