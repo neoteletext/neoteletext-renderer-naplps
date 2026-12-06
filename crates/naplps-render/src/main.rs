@@ -23,16 +23,16 @@
 //! draws their characters; the plain Arabic-script sets 44 to 51 with their joining data from
 //! the engine's joining table and `forms.txt`, so that their letters join (PAR-14).
 //!
-//! By default the page is drawn as NeoTeletext shows it (REQ-5819 version 2, DEC-6857,
-//! `docs/naplps-raster.md` RAS-11): the 480 by 500 teletext raster, the display area on its lines
-//! 20 to 479 (teletext rows 1 to 23), and rows 0 and 24 in the page's background colour;
-//! `--double` draws it at twice the size, 960 by 1,000, the canvas 960 by 920 at line 40.
-//! `--width N` and `--height N` (either, the other the receiver's canvas's) or `--border N`
-//! instead draw a bare canvas of that size showing the same display area, which is how the
-//! oracle's comparisons and the golden tests ask for PP3's 640 by 480 (DEC-6853 item 4).
+//! By default the page is drawn as NeoTeletext shows it (DEC-7715, DEC-7716 items 1 and 3,
+//! `docs/naplps-raster.md` RAS-11): the 960 by 540 raster, showing 9/16 of the unit screen's
+//! height ([`naplps::UnitScreenView::NEOTELETEXT`]), with nothing around it; `--double` draws it
+//! at twice the size, 1,920 by 1,080. `--width N` and `--height N` (either, the other the
+//! receiver's canvas's) or `--border N` instead draw a bare canvas of that size showing PP3's
+//! 25/32 of the unit screen's height ([`naplps::UnitScreenView::PP3`]), which is how the
+//! oracle's comparisons and the golden tests ask for PP3's 640 by 480 (DEC-7716 item 3).
 //!
 //! `--objects FILE` gives the page its numbered objects (neoteletext-common `docs/animation.md`,
-//! ANIM-11; the file's form is in [`play::objects`]), in raster dots on every size (RAS-4), drawn
+//! ANIM-11; the file's form is in [`play::objects`]), in raster dots of 960 by 540 on every size (RAS-4), drawn
 //! over the stream's picture.
 //!
 //! `--frames TICKS` plays the page for that many ticks of one sixtieth of a second from tick 0
@@ -63,10 +63,8 @@ use std::fs;
 use std::io::Write as _;
 use std::process::ExitCode;
 
-use naplps::limits::{
-    DISPLAY_FIRST_LINE, DISPLAY_LINES, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH,
-};
-use naplps::{Canvas, Event, Pace, Player, Rgb, StrokeFont, Terminal};
+use naplps::limits::{RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
+use naplps::{Canvas, Event, Pace, Player, Rgb, StrokeFont, Terminal, UnitScreenView};
 
 mod check;
 mod play;
@@ -87,10 +85,7 @@ const MAX_BORDER: u32 = 4096;
 const ORACLE_PREAMBLE: [u8; 16] =
     [0x1B, 0x25, 0x41, 0x18, 0x1B, 0x22, 0x46, 0x1B, 0x45, 0x1F, 0x40, 0x40, 0x0E, 0x20, 0x7F, 0x7F];
 
-/// The raster's lines below the display area: teletext row 24 (DEC-6857 item 2).
-const LINES_BELOW_DISPLAY: u32 = RASTER_HEIGHT - DISPLAY_FIRST_LINE - DISPLAY_LINES;
-const _: () = assert!(RECEIVER_CANVAS_WIDTH == RASTER_WIDTH && RECEIVER_CANVAS_HEIGHT == DISPLAY_LINES);
-/// `--double`: the raster at twice its size (RAS-11).
+/// `--double`: the raster at twice its size (RAS-11), 1,920 by 1,080.
 const DOUBLE: u32 = 2;
 
 /// The exit status of a check that found a refusal; 2 is any failure to run.
@@ -125,15 +120,11 @@ fn main() -> ExitCode {
 /// The usage line.
 const USAGE: &str = "usage: naplps-render [--width N] [--height N] [--palette-bits N] [--font FILE] [--tenths N] [--stage N] [--border N] [--dac-bits N] [--preamble] [--objects FILE] [--frames TICKS [--frame-step K] [--script FILE] [--pace BYTES/TICKS]] [--teletext ENGINE] [--double] PAGE OUT.ppm";
 
-/// How a picture is written: the border's width, the display's colour registers, and the
-/// raster's lines above and below the display area, rows 0 and 24, in the page's background
-/// colour (REQ-5819, DEC-6857).
+/// How a picture is written: the border's width and the display's colour registers.
 #[derive(Clone, Copy)]
 struct Display {
     border: u32,
     dac_bits: u32,
-    lines_above: u32,
-    lines_below: u32,
 }
 
 #[allow(clippy::too_many_lines, reason = "one arm an option, then the two modes; splitting hides the option table")]
@@ -144,7 +135,7 @@ fn run() -> Result<(), String> {
     let mut font_path = None;
     let mut tenths = None;
     let mut preamble = false;
-    let mut display = Display { border: 0, dac_bits: 8, lines_above: 0, lines_below: 0 };
+    let mut display = Display { border: 0, dac_bits: 8 };
     let mut teletext_path = None;
     let mut double = false;
     let mut stage = None;
@@ -187,17 +178,14 @@ fn run() -> Result<(), String> {
             "--double draws the raster at twice its size; --width, --height and --border do not go with it".to_owned()
         );
     }
-    // RAS-11: the raster by default, its display area on lines 20 to 479; a bare canvas when a
-    // size or a border is given.
+    // RAS-11: the raster by default in NeoTeletext's view; a bare canvas in PP3's view when a
+    // size or a border is given (DEC-7716 item 3).
     let scale = if double { DOUBLE } else { 1 };
     let width = width.unwrap_or(RECEIVER_CANVAS_WIDTH.saturating_mul(scale));
     let height = height.unwrap_or(RECEIVER_CANVAS_HEIGHT.saturating_mul(scale));
-    if !bare {
-        display.lines_above = DISPLAY_FIRST_LINE.saturating_mul(scale);
-        display.lines_below = LINES_BELOW_DISPLAY.saturating_mul(scale);
-    }
+    let view = if bare { UnitScreenView::PP3 } else { UnitScreenView::NEOTELETEXT };
     let page = read_page(page_path)?;
-    let mut canvas = Canvas::new(width, height).map_err(|error| error.to_string())?;
+    let mut canvas = Canvas::new(width, height, view).map_err(|error| error.to_string())?;
     let mut terminal = Terminal::new(palette_bits);
     if let Some(path) = font_path {
         let text = fs::read_to_string(&path).map_err(|error| format!("{path}: {error}"))?;
@@ -241,11 +229,11 @@ fn run() -> Result<(), String> {
         events.extend(draw_page(&mut terminal, &mut canvas, &page, stage.unwrap_or(0), page_path));
         let colours = terminal.palette().at(tenths.unwrap_or(0));
         if objects_path.is_some() {
-            let mut presented = Canvas::new(width, height).map_err(|error| error.to_string())?;
+            let mut presented = Canvas::new(width, height, view).map_err(|error| error.to_string())?;
             terminal.compose(&canvas, &mut presented).map_err(|error| error.to_string())?;
-            write_picture(out_path, &presented, &colours, (terminal.border(), terminal.screen_colour()), display)?;
+            write_picture(out_path, &presented, &colours, terminal.border(), display)?;
         } else {
-            write_picture(out_path, &canvas, &colours, (terminal.border(), terminal.screen_colour()), display)?;
+            write_picture(out_path, &canvas, &colours, terminal.border(), display)?;
         }
     }
     if events.contains(&Event::WorkLimitReached) {
@@ -323,7 +311,8 @@ fn play_page(
     out_path: &str,
     display: Display,
 ) -> Result<Vec<Event>, String> {
-    let mut presented = Canvas::new(canvas.width(), canvas.height()).map_err(|error| error.to_string())?;
+    let mut presented =
+        Canvas::new(canvas.width(), canvas.height(), canvas.view()).map_err(|error| error.to_string())?;
     let mut player = Player::new();
     player.set_pace(pace);
     let mut animator = play::Animator::default();
@@ -341,13 +330,7 @@ fn play_page(
         terminal.compose(canvas, &mut presented).map_err(|error| error.to_string())?;
         if tick.checked_rem(frame_step) == Some(0) || tick.saturating_add(1) == frames {
             let colours = player.colours(terminal);
-            write_picture(
-                &play::numbered(out_path, tick),
-                &presented,
-                &colours,
-                (terminal.border(), terminal.screen_colour()),
-                display,
-            )?;
+            write_picture(&play::numbered(out_path, tick), &presented, &colours, terminal.border(), display)?;
         }
     }
     if pace.is_some() && !player.idle() {
@@ -371,17 +354,16 @@ fn play_page(
     Ok(events)
 }
 
-/// Writes `canvas` as a binary PPM with the colour map `colours`, inside its border, between
-/// the raster's lines above and below in the page's background colour (the entries of
-/// `(border, screen)`).
+/// Writes `canvas` as a binary PPM with the colour map `colours`, inside its border of colour
+/// map entry `border_entry`.
 fn write_picture(
     path: &str,
     canvas: &Canvas,
     colours: &[Rgb],
-    (border_entry, screen_entry): (u8, u8),
+    border_entry: u8,
     display: Display,
 ) -> Result<(), String> {
-    let Display { border, dac_bits, lines_above, lines_below } = display;
+    let Display { border, dac_bits } = display;
     let rgb = |entry: u8| {
         naplps::palette::through_register(colours.get(usize::from(entry)).copied().unwrap_or([0, 0, 0]), dac_bits)
     };
@@ -389,13 +371,7 @@ fn write_picture(
     let (outer_width, outer_height) =
         (width.saturating_add(border.saturating_mul(2)), height.saturating_add(border.saturating_mul(2)));
     let border_rgb = rgb(border_entry);
-    let screen_rgb = rgb(screen_entry);
-    let picture_height = outer_height.saturating_add(lines_above).saturating_add(lines_below);
-    let mut ppm = format!("P6\n{outer_width} {picture_height}\n255\n").into_bytes();
-    let raster_line = screen_rgb.repeat(usize::try_from(outer_width).unwrap_or(0));
-    for _ in 0..lines_above {
-        ppm.extend_from_slice(&raster_line);
-    }
+    let mut ppm = format!("P6\n{outer_width} {outer_height}\n255\n").into_bytes();
     for y in 0..outer_height {
         for x in 0..outer_width {
             let inside = (border..border.saturating_add(width)).contains(&x)
@@ -407,9 +383,6 @@ fn write_picture(
             };
             ppm.extend_from_slice(&colour);
         }
-    }
-    for _ in 0..lines_below {
-        ppm.extend_from_slice(&raster_line);
     }
     let mut file = fs::File::create(path).map_err(|error| format!("{path}: {error}"))?;
     file.write_all(&ppm).map_err(|error| format!("{path}: {error}"))?;

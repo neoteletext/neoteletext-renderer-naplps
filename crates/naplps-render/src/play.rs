@@ -245,7 +245,7 @@ fn object(line: &str) -> Result<Object, String> {
 
 /// Reads an objects file: one object a line, with the fields of the `NAPLPS_OBJECTS` record
 /// (ANIM-11) as text; blank lines and lines beginning `#` are skipped. Places and sizes are
-/// raster dots, 480 by 500 (DEC-6853, `docs/naplps-raster.md` RAS-4), on every canvas drawn.
+/// raster dots, 960 by 540 (DEC-7716 item 1, `docs/naplps-raster.md` RAS-4), on every canvas drawn.
 ///
 /// ```text
 /// macro  <number> <layer> <order> <x> <y> <width> <height> <origin x> <origin y> <frames> [options]

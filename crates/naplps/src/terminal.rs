@@ -351,7 +351,7 @@ impl Terminal {
             last_drcs_code: None,
             last_spacing: None,
             auto_wrapped: 0,
-            display_top: fraction(crate::surface::DISPLAY_HEIGHT_NUMERATOR, crate::surface::DISPLAY_HEIGHT_DENOMINATOR),
+            display_top: crate::surface::UnitScreenView::NEOTELETEXT.top(),
             events: Vec::new(),
             cancel: false,
             started: false,
@@ -513,8 +513,9 @@ impl Terminal {
             }
             return bytes.len();
         }
-        self.display_top =
-            fraction(crate::surface::DISPLAY_HEIGHT_NUMERATOR, crate::surface::DISPLAY_HEIGHT_DENOMINATOR);
+        // The display's top is the surface's view (DEC-7716 item 3): 9/16 on NeoTeletext's
+        // canvases, 25/32 on PP3's.
+        self.display_top = surface.view().top();
         if !self.started {
             // Power-up: the text cursor at the home position; the drawing point stays at (0, 0).
             self.started = true;
@@ -2577,7 +2578,7 @@ mod tests {
     const END: u8 = 0x85;
 
     fn run(bytes: &[u8]) -> (Terminal, Canvas, Vec<Event>) {
-        let mut canvas = Canvas::new(640, 480).unwrap();
+        let mut canvas = Canvas::new(640, 480, crate::UnitScreenView::PP3).unwrap();
         let mut terminal = Terminal::new(4);
         let mut events = terminal.feed(&mut canvas, bytes);
         events.extend(terminal.finish(&mut canvas));
@@ -2706,7 +2707,7 @@ mod tests {
         // TEXT with proportional spacing and a 1/32 field, whose eighths are whole units; then
         // "il " in a font where i is one column (x = 3) and l spans four (x = 1 to 5).
         let font = StrokeFont::parse("[primary]\n69 0 0 3,2,3,6\n6c 0 0 1,2,5,2\n[supplementary]\n").unwrap();
-        let mut canvas = Canvas::new(640, 480).unwrap();
+        let mut canvas = Canvas::new(640, 480, crate::UnitScreenView::PP3).unwrap();
         let mut terminal = Terminal::new(4);
         terminal.set_font(font);
         let _ = terminal.feed(&mut canvas, &[SO, 0x22, 0x70, 0x40]);
@@ -2726,7 +2727,7 @@ mod tests {
     const FONT: &str = "[primary]\n30 0 0 1,1,5,8\n65 0 0 1,1,5,1 5,1,5,6 5,6,1,6 1,6,1,1\n69 0 0 3,1,3,6\n6c 0 0 3,1,3,8\n[supplementary]\n42 0 0 2,8,4,9\n";
 
     fn on_large_canvas(bytes: &[u8]) -> (Terminal, Canvas) {
-        let mut canvas = Canvas::new(640, 480).unwrap();
+        let mut canvas = Canvas::new(640, 480, crate::UnitScreenView::PP3).unwrap();
         let mut terminal = Terminal::new(4);
         terminal.set_font(StrokeFont::parse(FONT).unwrap());
         let _ = terminal.feed(&mut canvas, bytes);

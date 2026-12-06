@@ -8,7 +8,7 @@
     reason = "a test: fixed inputs within range, and failure is a panic"
 )]
 
-use naplps::{Canvas, FontSet, StrokeFont, Terminal};
+use naplps::{Canvas, FontSet, StrokeFont, Terminal, UnitScreenView};
 
 /// The font, as `scripts/make_font.py` writes it.
 const FONT: &str = include_str!("../../../fonts/neoteletext.strokes");
@@ -39,7 +39,7 @@ fn the_font_has_a_glyph_for_every_position_of_both_sets() {
 
 /// The page drawn with the font: the pixels lit (not the background entry 0) as (x, y) pairs.
 fn lit(bytes: &[u8]) -> Vec<(u32, u32)> {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).expect("a canvas");
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).expect("a canvas");
     let mut terminal = Terminal::new(4);
     terminal.set_font(StrokeFont::parse(FONT).expect("the font parses"));
     terminal.feed(&mut canvas, bytes);

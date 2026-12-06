@@ -8,7 +8,10 @@
 //! commit before the pace, by running this file there unchanged (it uses only what that player
 //! had), on 21 November 2026. The first page's were taken again on 22 November 2026 from the
 //! player at d613621, the last commit before the pace was merged, because that page's sample
-//! was redrawn in between (3f78114).
+//! was redrawn in between (3f78114). All six were taken again on 6 December 2026 from the
+//! player whose canvas is the 960 by 540 raster (DEC-7716 item 1), the pictures being summed:
+//! that change drew the same pages at a new size and touched no timing, the pace having been
+//! shown to change nothing against the sums before it.
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -18,7 +21,7 @@
 use std::fmt::Write as _;
 
 use naplps::limits::{RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
-use naplps::{Canvas, Player, StrokeFont, Terminal};
+use naplps::{Canvas, Player, StrokeFont, Terminal, UnitScreenView};
 
 /// The 64-bit FNV-1a hash (Fowler, Noll and Vo; the constants are the algorithm's).
 fn fnv(bytes: &[u8]) -> u64 {
@@ -40,12 +43,12 @@ const PAGES: [&str; 6] = [
 /// The sums of [`PAGES`] played by [`play`] before the pace; the second of each pair is with
 /// delays off.
 const BEFORE_THE_PACE: [(u64, u64); 6] = [
-    (0x33FF_F044_E36A_218C, 0x1EBA_20F6_5191_3281),
-    (0xE173_763F_EE0B_3AA5, 0xD19D_E2AF_5B8A_0084),
-    (0xC564_5386_4574_9BB0, 0x5C85_91A4_A9C8_BD43),
-    (0xC58D_52AA_EEBC_FDD0, 0x85EE_A592_C9FD_C449),
-    (0x13EF_5F75_7DA0_E36D, 0x13EF_5F75_7DA0_E36D),
-    (0x31B4_5F62_D212_2D32, 0x31B4_5F62_D212_2D32),
+    (0x4940_9095_F80D_20FE, 0x06C2_9C6C_72E8_1EFA),
+    (0x21FB_339A_8DC3_0D31, 0x3E27_D690_3F85_B0B8),
+    (0x18AE_9CCB_692C_BAF3, 0x9BE8_C2CA_620C_2B0A),
+    (0xDA5B_D60C_130A_C35A, 0x9BE2_8C6F_9567_240D),
+    (0x90E8_B29B_B0F8_0777, 0x90E8_B29B_B0F8_0777),
+    (0xCDBA_8EB8_0935_E24D, 0xCDBA_8EB8_0935_E24D),
 ];
 
 /// Plays `stream` in pieces whose sizes and the ticks between them are fixed, then for a
@@ -53,7 +56,7 @@ const BEFORE_THE_PACE: [(u64, u64); 6] = [
 fn play(stream: &[u8], delays: bool) -> u64 {
     let mut terminal = Terminal::new(4);
     terminal.set_font(StrokeFont::parse(include_str!("../../../fonts/neoteletext.strokes")).unwrap());
-    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT).unwrap();
+    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
     let mut player = Player::new();
     player.set_delays(delays);
     let mut log = String::new();

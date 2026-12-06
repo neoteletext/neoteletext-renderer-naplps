@@ -94,6 +94,9 @@ impl Surface for Metered<'_> {
     fn scale_y(&self) -> (i64, i64) {
         self.surface.scale_y()
     }
+    fn view(&self) -> crate::surface::UnitScreenView {
+        self.surface.view()
+    }
     fn subpixel_shift(&self) -> (i64, i64) {
         self.surface.subpixel_shift()
     }
@@ -136,6 +139,9 @@ impl Surface for PaidBy<'_> {
     }
     fn scale_y(&self) -> (i64, i64) {
         self.surface.scale_y()
+    }
+    fn view(&self) -> crate::surface::UnitScreenView {
+        self.surface.view()
     }
     fn subpixel_shift(&self) -> (i64, i64) {
         self.surface.subpixel_shift()

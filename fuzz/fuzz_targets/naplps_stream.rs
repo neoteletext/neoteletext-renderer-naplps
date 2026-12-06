@@ -11,7 +11,7 @@
 //! first says how the rest is divided, and the rest is the stream. `crates/naplps-fuzz` runs it.
 
 use naplps::limits::{WORK_CAP, WORK_PER_BYTE};
-use naplps::{Canvas, Player, StrokeFont, Terminal};
+use naplps::{Canvas, Player, StrokeFont, Terminal, UnitScreenView};
 
 /// The most pixel work a stream of `bytes` may spend (TODO-6844).
 fn allowance(bytes: usize) -> u64 {
@@ -91,7 +91,7 @@ fn left(terminal: &Terminal, canvas: Canvas) -> Left {
 /// Feeds `stream` in pieces whose lengths the bytes of `stream` themselves choose, checking
 /// after each that every pixel changed lies inside the damage reported.
 fn in_pieces(stream: &[u8], seed: u8) -> Option<Left> {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).ok()?;
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT).ok()?;
     let mut terminal = terminal();
     let _ = terminal.take_damage();
     let mut rest = stream;
@@ -126,7 +126,7 @@ fn in_pieces(stream: &[u8], seed: u8) -> Option<Left> {
 /// the damage reported, or feeding up to each WAIT does not finish.
 pub fn naplps_stream(data: &[u8]) {
     let Some((seed, stream)) = data.split_first() else { return };
-    let Ok(blank) = Canvas::new(WIDTH, HEIGHT) else { return };
+    let Ok(blank) = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT) else { return };
 
     // Whole.
     let mut canvas = blank.clone();

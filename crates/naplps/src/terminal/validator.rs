@@ -6,7 +6,7 @@ use alloc::vec::Vec;
 
 use super::{Act, CODES, Diagnostics, Event, Terminal};
 use crate::limits::{MAX_CANVAS_SIDE, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
-use crate::surface::{DISPLAY_HEIGHT_DENOMINATOR, DISPLAY_HEIGHT_NUMERATOR, Surface};
+use crate::surface::{Surface, UnitScreenView, view_scale_y};
 use crate::{BitmapSet, Error, StrokeFont};
 
 /// The colour map a validator's terminal keeps: 16 entries, as the sample pages use. Nothing a
@@ -21,6 +21,7 @@ const PALETTE_BITS: u32 = 4;
 struct Discard {
     width: u32,
     height: u32,
+    view: UnitScreenView,
 }
 
 impl Surface for Discard {
@@ -34,8 +35,11 @@ impl Surface for Discard {
         (i64::from(self.width), 1)
     }
     fn scale_y(&self) -> (i64, i64) {
-        // As a canvas of this height: the display shows 25/32 of the unit screen's height.
-        (i64::from(self.height).saturating_mul(DISPLAY_HEIGHT_DENOMINATOR), DISPLAY_HEIGHT_NUMERATOR)
+        // As a canvas of this height and view.
+        view_scale_y(self.height(), self.view)
+    }
+    fn view(&self) -> UnitScreenView {
+        self.view
     }
     fn put(&mut self, _x: i32, _y: i32, _entry: u8) {}
     fn get(&self, _x: i32, _y: i32) -> Option<u8> {
@@ -81,7 +85,7 @@ impl Surface for Discard {
 /// 96 DRCS characters and 4 textures at the largest mask with every element drawn, and a
 /// polygon of the most operand bytes left open) reports 1,747,560, and 32 validators reading it
 /// grew the process's resident size by 55,914,496 bytes against 55,921,920 reported. For comparison, a terminal's canvas of
-/// the NeoTeletext raster, 480 by 500, is 240,000 bytes whatever the stream.
+/// the NeoTeletext raster, 960 by 540, is 518,400 bytes whatever the stream.
 pub struct Validator {
     terminal: Terminal,
     surface: Discard,
@@ -100,27 +104,31 @@ impl Validator {
     pub fn new() -> Self {
         Self {
             terminal: Terminal::new(PALETTE_BITS),
-            surface: Discard { width: RECEIVER_CANVAS_WIDTH, height: RECEIVER_CANVAS_HEIGHT },
+            surface: Discard {
+                width: RECEIVER_CANVAS_WIDTH,
+                height: RECEIVER_CANVAS_HEIGHT,
+                view: UnitScreenView::NEOTELETEXT,
+            },
         }
     }
 
-    /// A validator reading as a terminal drawing on a canvas of `width` by `height` does: the
-    /// pixel work a drawing costs, and so where the work allowance stops a stream, depends on
-    /// the canvas's size (TODO-6844).
+    /// A validator reading as a terminal drawing on a canvas of `width` by `height` showing
+    /// `view` does: the pixel work a drawing costs, and so where the work allowance stops a
+    /// stream, depends on the canvas's size (TODO-6844), and the display's top on its view.
     ///
     /// # Errors
     ///
     /// [`Error::CanvasSize`] when a side is zero or above [`MAX_CANVAS_SIDE`], as
     /// [`crate::Canvas::new`] refuses it.
-    pub fn with_canvas(width: u32, height: u32) -> Result<Self, Error> {
+    pub fn with_canvas(width: u32, height: u32, view: UnitScreenView) -> Result<Self, Error> {
         if !(1..=MAX_CANVAS_SIDE).contains(&width) || !(1..=MAX_CANVAS_SIDE).contains(&height) {
             return Err(Error::CanvasSize);
         }
-        // On a whole multiple of the receiver's canvas a terminal draws on the raster's dots
-        // and writes each as k by k pixels (`dot_scale`), so it pays for the dots.
-        let dot = crate::dot_scale(width, height);
+        // On a whole multiple of the raster a terminal draws on the raster's dots and writes
+        // each as k by k pixels (`dot_scale`), so it pays for the dots.
+        let dot = crate::dot_scale(width, height, view);
         let (width, height) = (width.checked_div(dot).unwrap_or(width), height.checked_div(dot).unwrap_or(height));
-        Ok(Self { terminal: Terminal::new(PALETTE_BITS), surface: Discard { width, height } })
+        Ok(Self { terminal: Terminal::new(PALETTE_BITS), surface: Discard { width, height, view } })
     }
 
     /// Uses `font` for the primary and supplementary sets, as [`Terminal::set_font`] does. A

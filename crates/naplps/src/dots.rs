@@ -1,17 +1,16 @@
-//! Raster dots and the unit screen (`docs/naplps-raster.md` RAS-2, DEC-6853, DEC-6857): the one
-//! mapping every NeoTeletext writer of NAPLPS calls, so that a place named in dots of the 480 by
-//! 500 teletext raster is written as the operand the receiver's canvas draws on that dot.
+//! Raster dots and the unit screen (`docs/naplps-raster.md` RAS-2, DEC-7716 items 1 and 2): the
+//! one mapping every NeoTeletext writer of NAPLPS calls, so that a place named in dots of the
+//! 960 by 540 raster is written as the operand the receiver's canvas draws on that dot.
 //!
-//! The display area, raster lines [`DISPLAY_FIRST_LINE`] to [`DISPLAY_FIRST_LINE`] +
-//! [`DISPLAY_LINES`] − 1, shows the unit screen's width and the displayed 25/32 of its height
-//! (DEC-5766). The centre of dot (X, Y) is the point across X / 480, up (F + D − 1 − Y) × 25 /
-//! (32 D) of the unit screen, which for F 20 and D 460 is (479 − Y) × 25 / 14,720.
+//! The raster shows the unit screen's width and 9/16 of its height
+//! ([`UnitScreenView::NEOTELETEXT`]), square logical units. The centre of dot (X, Y) is the point
+//! across X / 960, up (539 − Y) / 960 of the unit screen (DEC-7716 item 2).
 
 use alloc::vec::Vec;
 
 use crate::fixed::{Point, Unit};
-use crate::limits::{DISPLAY_FIRST_LINE, DISPLAY_LINES, RASTER_WIDTH};
-use crate::surface::{DISPLAY_HEIGHT_DENOMINATOR, DISPLAY_HEIGHT_NUMERATOR, Surface, pixel_of};
+use crate::limits::{RASTER_HEIGHT, RASTER_WIDTH};
+use crate::surface::{Surface, UnitScreenView, pixel_of, view_scale_y};
 
 /// How a place between two operand values is rounded to one of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,9 +71,9 @@ fn held(value: i128, full: i128) -> i64 {
 /// left, as the axis values of a two-dimensional multi-value operand of `bytes` bytes (RAS-2;
 /// ANSI X3.110-1983 section 5.3.2.2.3, Table 5): across × 2^(3 `bytes` − 1) and up ×
 /// 2^(3 `bytes` − 1), each rounded as `rounding` says, then held to the operand's range,
-/// −2^(3 `bytes` − 1) to 2^(3 `bytes` − 1) − 1. A place of rows 0 and 24, outside the display
-/// area, is written as any other and lands off the canvas. `bytes` outside 1 to 8, or a
-/// `denominator` that is not positive, gives (0, 0).
+/// −2^(3 `bytes` − 1) to 2^(3 `bytes` − 1) − 1. A place outside the raster is written as any
+/// other and lands off the canvas. `bytes` outside 1 to 8, or a `denominator` that is not
+/// positive, gives (0, 0).
 #[must_use]
 pub fn dot_steps(x: i64, y: i64, denominator: i64, bytes: u8, rounding: Rounding) -> (i64, i64) {
     let Some(full) = full_scale(bytes) else { return (0, 0) };
@@ -82,18 +81,14 @@ pub fn dot_steps(x: i64, y: i64, denominator: i64, bytes: u8, rounding: Rounding
         return (0, 0);
     }
     let denominator = i128::from(denominator);
-    // Across: x / (denominator 480) of the unit screen.
-    let across =
-        rounded(i128::from(x).saturating_mul(full), denominator.saturating_mul(i128::from(RASTER_WIDTH)), rounding);
-    // Up: (F + D − 1 − y / denominator) × 25 / (32 D), the last line of the display area being
-    // the unit screen's foot, 0.
-    let last_line = i128::from(DISPLAY_FIRST_LINE).saturating_add(i128::from(DISPLAY_LINES)).saturating_sub(1);
+    // Across: x / (denominator 960) of the unit screen.
+    let raster_width = denominator.saturating_mul(i128::from(RASTER_WIDTH));
+    let across = rounded(i128::from(x).saturating_mul(full), raster_width, rounding);
+    // Up: (539 − y / denominator) / 960, the raster's last line being the unit screen's foot, 0,
+    // and a line the same height as a dot is wide (square units, DEC-7716 item 2).
+    let last_line = i128::from(RASTER_HEIGHT).saturating_sub(1);
     let lines_up = last_line.saturating_mul(denominator).saturating_sub(i128::from(y));
-    let up = rounded(
-        lines_up.saturating_mul(i128::from(DISPLAY_HEIGHT_NUMERATOR)).saturating_mul(full),
-        i128::from(DISPLAY_HEIGHT_DENOMINATOR).saturating_mul(i128::from(DISPLAY_LINES)).saturating_mul(denominator),
-        rounding,
-    );
+    let up = rounded(lines_up.saturating_mul(full), raster_width, rounding);
     (held(across, full), held(up, full))
 }
 
@@ -136,13 +131,16 @@ impl Surface for ReceiverGeometry {
         i32::try_from(RASTER_WIDTH).unwrap_or(i32::MAX)
     }
     fn height(&self) -> i32 {
-        i32::try_from(DISPLAY_LINES).unwrap_or(i32::MAX)
+        i32::try_from(RASTER_HEIGHT).unwrap_or(i32::MAX)
     }
     fn scale_x(&self) -> (i64, i64) {
         (i64::from(RASTER_WIDTH), 1)
     }
     fn scale_y(&self) -> (i64, i64) {
-        (i64::from(DISPLAY_LINES).saturating_mul(DISPLAY_HEIGHT_DENOMINATOR), DISPLAY_HEIGHT_NUMERATOR)
+        view_scale_y(self.height(), UnitScreenView::NEOTELETEXT)
+    }
+    fn view(&self) -> UnitScreenView {
+        UnitScreenView::NEOTELETEXT
     }
     fn put(&mut self, _x: i32, _y: i32, _entry: u8) {}
     fn get(&self, _x: i32, _y: i32) -> Option<u8> {
@@ -151,13 +149,12 @@ impl Surface for ReceiverGeometry {
 }
 
 /// The raster dot a unit-screen point lands on (RAS-2): the pixel of the receiver's canvas of
-/// 480 by 460 the renderer rounds the point to, as every drawing routine does, moved down to the
-/// display area's first line. A point above the unit screen's displayed height or below its
-/// foot lands on a line of rows 0 or 24, or past the raster, where the canvas has no pixel.
+/// 960 by 540, which is the raster, that the renderer rounds the point to, as every drawing
+/// routine does. A point above the unit screen's shown height or below its foot lands past the
+/// raster, where the canvas has no pixel.
 #[must_use]
 pub fn dot_of_point(across: Unit, up: Unit) -> (i32, i32) {
-    let (x, y) = pixel_of(&ReceiverGeometry, Point::new(across, up));
-    (x, y.saturating_add(i32::try_from(DISPLAY_FIRST_LINE).unwrap_or(0)))
+    pixel_of(&ReceiverGeometry, Point::new(across, up))
 }
 
 #[cfg(test)]
@@ -166,9 +163,10 @@ mod tests {
 
     #[test]
     fn the_text_field_is_a_hair_under_one_cell() {
-        // RAS-8 item 1: 3,276 by 4,452 steps of 1/131072.
+        // DEC-7716 item 4: 1,638 by 2,730 steps of 1/131072, a cell of 12 by 20 dots of 960.
+        assert_eq!(unit_steps(12, 960, 6, Rounding::Down), 1_638);
+        assert_eq!(unit_steps(20, 960, 6, Rounding::Down), 2_730);
         assert_eq!(unit_steps(1, 40, 6, Rounding::Down), 3_276);
-        assert_eq!(unit_steps(20 * 25, 32 * 460, 6, Rounding::Down), 4_452);
         assert_eq!(unit_steps(1, 40, 6, Rounding::Nearest), 3_277);
         assert_eq!(unit_steps(-1, -40, 6, Rounding::Down), 3_276);
         assert_eq!(unit_steps(1, 0, 6, Rounding::Down), 0);
@@ -178,7 +176,7 @@ mod tests {
     #[test]
     fn values_are_held_to_the_operands_range() {
         // Three bytes: nine bits an axis, −256 to 255.
-        assert_eq!(dot_steps(480, 0, 1, 3, Rounding::Nearest).0, 255);
+        assert_eq!(dot_steps(960, 0, 1, 3, Rounding::Nearest).0, 255);
         assert_eq!(unit_steps(-2, 1, 3, Rounding::Nearest), -256);
         assert_eq!(dot_steps(1, 1, 0, 6, Rounding::Nearest), (0, 0));
         assert_eq!(dot_steps(1, 1, 1, 0, Rounding::Nearest), (0, 0));
@@ -196,9 +194,11 @@ mod tests {
     }
 
     #[test]
-    fn the_corners_of_the_display_area() {
-        // Dot (0, 479), the display area's bottom left, is the unit screen's origin.
-        assert_eq!(dot_steps(0, 479, 1, 6, Rounding::Nearest), (0, 0));
-        assert_eq!(dot_of_point(0, 0), (0, 479));
+    fn the_corners_of_the_raster() {
+        // Dot (0, 539), the raster's bottom left, is the unit screen's origin (DEC-7716 item 2).
+        assert_eq!(dot_steps(0, 539, 1, 6, Rounding::Nearest), (0, 0));
+        assert_eq!(dot_of_point(0, 0), (0, 539));
+        // Dot (959, 0), the top right, is (959/960, 539/960): 130,935 and 73,591 of 131,072.
+        assert_eq!(dot_steps(959, 0, 1, 6, Rounding::Nearest), (130_935, 73_591));
     }
 }

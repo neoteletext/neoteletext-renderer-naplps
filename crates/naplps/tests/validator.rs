@@ -9,7 +9,7 @@
 )]
 
 use naplps::limits::{MAX_ALL_MACRO_BYTES, MAX_PDI_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
-use naplps::{Canvas, Event, Refusal, StrokeFont, Terminal, Validator};
+use naplps::{Canvas, Event, Refusal, StrokeFont, Terminal, UnitScreenView, Validator};
 
 const ESC: u8 = 0x1B;
 const SO: u8 = 0x0E;
@@ -25,7 +25,7 @@ const MACROS_INTO_G2: [u8; 4] = [ESC, 0x2E, 0x20, 0x7A];
 fn terminal_reading(bytes: &[u8]) -> (Terminal, Vec<Event>) {
     let mut terminal = Terminal::new(4);
     terminal.set_font(StrokeFont::parse(include_str!("../../../fonts/neoteletext.strokes")).unwrap());
-    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT).unwrap();
+    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
     let events = terminal.feed(&mut canvas, bytes);
     (terminal, events)
 }
@@ -113,7 +113,7 @@ fn finish_runs_a_pdi_still_collecting() {
     let mut bytes = vec![SO, 0x37];
     bytes.extend(std::iter::repeat_n(0x40, MAX_PDI_BYTES));
     let mut terminal = Terminal::new(4);
-    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT).unwrap();
+    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
     terminal.feed(&mut canvas, &bytes);
     terminal.finish(&mut canvas);
     let mut validator = Validator::new();

@@ -4,23 +4,23 @@
 //! its centre lies in (TODO-6826, `docs/naplps-raster.md` RAS-3), and the picture composed by damage must equal the picture
 //! composed whole, with no pixel changed outside the damage reported (ANIM-4, ANIM-11), while
 //! every composing stays within its pixel work allowance, which none may pass (TODO-6844). Each
-//! input runs on the receiver's canvas of 480 by 460, on twice it and on PP3's 640 by 480, all
-//! showing the display area of raster lines 20 to 479, objects placed in raster dots (DEC-6853,
-//! DEC-6857, RAS-4).
+//! input runs on the receiver's canvas of 960 by 540 and on twice it, showing NeoTeletext's 9/16
+//! of the unit screen's height, and on PP3's 640 by 480 showing PP3's 25/32, objects placed in
+//! dots of the 960 by 540 raster (DEC-7716 items 1 and 3, RAS-4).
 //!
 //! This file holds the target's body, `naplps_objects`, which takes the fuzzer's bytes.
 //! `crates/naplps-fuzz` runs it on its kept inputs and on inputs made by property testing
 //! (DEC-6607); an engine guided by coverage would call it unchanged.
 
 use naplps::limits::{MAX_COMPOSE_WORK, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
-use naplps::{Animation, Canvas, Look, Object, ObjectKind, Terminal};
+use naplps::{Animation, Canvas, Look, Object, ObjectKind, Terminal, UnitScreenView};
 
 /// The canvases each input runs on: the receiver's, `naplps-render --double`'s, and PP3's 640 by
 /// 480 (RAS-3).
-const CANVASES: [(u32, u32); 3] = [
-    (RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT),
-    (2 * RECEIVER_CANVAS_WIDTH, 2 * RECEIVER_CANVAS_HEIGHT),
-    (640, 480),
+const CANVASES: [(u32, u32, UnitScreenView); 3] = [
+    (RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT),
+    (2 * RECEIVER_CANVAS_WIDTH, 2 * RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT),
+    (640, 480, UnitScreenView::PP3),
 ];
 /// Bytes of one object's description in the input.
 const OBJECT_BYTES: usize = 12;
@@ -140,15 +140,16 @@ fn differing(before: &Canvas, after: &Canvas) -> Vec<(u32, u32)> {
 /// When the composed picture differs from a whole composition, or a pixel changed outside the
 /// damage reported.
 pub fn naplps_objects(data: &[u8]) {
-    for (width, height) in CANVASES {
-        on_canvas(data, width, height);
+    for (width, height, view) in CANVASES {
+        on_canvas(data, width, height, view);
     }
 }
 
-/// Runs one input on a canvas of `width` by `height`.
-fn on_canvas(data: &[u8], width: u32, height: u32) {
+/// Runs one input on a canvas of `width` by `height` showing `view`.
+fn on_canvas(data: &[u8], width: u32, height: u32, view: UnitScreenView) {
     let mut input = Input { bytes: data };
-    let (Ok(mut background), Ok(mut presented)) = (Canvas::new(width, height), Canvas::new(width, height)) else {
+    let (Ok(mut background), Ok(mut presented)) = (Canvas::new(width, height, view), Canvas::new(width, height, view))
+    else {
         return;
     };
     let mut terminal = Terminal::new(4);
@@ -192,9 +193,9 @@ fn on_canvas(data: &[u8], width: u32, height: u32) {
         // probe comes from the command byte, not a byte of its own, so that the kept inputs read
         // as they always have; doubled, it reaches across the receiver's canvas.
         let probe = (u32::from(command) * 2, u32::from(command.reverse_bits()) * 2);
-        let (across, down) = naplps::raster_dot(probe.0, probe.1, width, height);
+        let (across, down) = naplps::raster_dot(probe.0, probe.1, width, height, view);
         assert_eq!(
-            terminal.objects_on_canvas(probe.0, probe.1, width, height),
+            terminal.objects_on_canvas(probe.0, probe.1, width, height, view),
             terminal.objects_at(across, down),
             "picking at canvas pixel {probe:?} and at its centre's dot ({across}, {down})"
         );
@@ -218,7 +219,7 @@ fn on_canvas(data: &[u8], width: u32, height: u32) {
         }
     }
     // ANIM-4: the picture composed by damage is the picture composed whole.
-    let Ok(mut whole) = Canvas::new(width, height) else { return };
+    let Ok(mut whole) = Canvas::new(width, height, view) else { return };
     terminal.invalidate();
     assert!(terminal.compose(&background, &mut whole).is_ok());
     let (spent, stopped) = terminal.compose_work();

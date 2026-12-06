@@ -20,7 +20,7 @@ use naplps::limits::{
 use naplps::palette::MAX_BITS;
 use std::path::{Path, PathBuf};
 
-use naplps::{BitmapSet, Canvas, Object, ObjectKind, StrokeFont, Terminal, Validator};
+use naplps::{BitmapSet, Canvas, Object, ObjectKind, StrokeFont, Terminal, UnitScreenView, Validator};
 
 /// The bytes of one DRCS or texture bitmap at the largest mask: a one-byte element a pixel.
 const MASK_ELEMENTS: usize = (MASK_SIDE * MASK_SIDE) as usize;
@@ -246,7 +246,7 @@ fn the_heaviest_state_of_a_terminal_stays_within_the_bound_without_what_it_was_g
     wait.extend_from_slice(&WAIT);
     wait.push(common::SI);
     let stream = heaviest(&wait);
-    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT).unwrap();
+    let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
     let (taken, _) = terminal.feed_until_wait(&mut canvas, &stream);
     assert!(taken < stream.len(), "the call stops at the WAIT");
     let held = terminal.held_bytes();

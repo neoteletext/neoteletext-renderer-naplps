@@ -3,7 +3,7 @@
 #![allow(clippy::arithmetic_side_effects, reason = "a test: fixed inputs within range, and failure is a panic")]
 
 use naplps::limits::{MAX_ALL_MACRO_BYTES, MAX_PDI_BYTES};
-use naplps::{Canvas, Refusal, Terminal};
+use naplps::{Canvas, Refusal, Terminal, UnitScreenView};
 
 const SO: u8 = 0x0E;
 const ESC: u8 = 0x1B;
@@ -20,7 +20,7 @@ const HEIGHT: u32 = 480;
 /// A terminal that has drawn `bytes` as a whole page.
 fn drawn(bytes: &[u8]) -> Terminal {
     let mut terminal = Terminal::new(4);
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     terminal.feed(&mut canvas, bytes);
     terminal.finish(&mut canvas);
     terminal
@@ -38,7 +38,7 @@ fn a_clean_stream_has_nothing_to_report() {
 #[test]
 fn bytes_passed_over_are_counted_from_their_first_offset() {
     let mut terminal = Terminal::new(4);
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     // 0/1 belongs to another layer (section 6.1); in the PDI set, 4/1 is an operand byte with no
     // command before it; ESC 2/8 7/14 designates an unknown set into G0, a null set (section
     // 4.3.2), whose next byte is passed over too.
@@ -54,7 +54,7 @@ fn bytes_passed_over_are_counted_from_their_first_offset() {
 #[test]
 fn work_refused_at_a_bound_is_counted_by_kind() {
     let mut terminal = Terminal::new(4);
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     // A macro definition one byte longer than all macros may hold, of data bytes that do
     // nothing.
     let mut bytes = vec![DEF_MACRO, 0x22];
@@ -77,7 +77,7 @@ fn work_refused_at_a_bound_is_counted_by_kind() {
 #[test]
 fn a_macro_calling_itself_is_refused_at_the_depth_limit() {
     let mut terminal = Terminal::new(4);
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     // DEF MACRO 2/1 holding a call of itself, then a call (ESC 2/8 7/10 puts the macro set in
     // G0, section 6.2.2).
     let bytes = [DEF_MACRO, 0x21, 0x21, END, ESC, 0x28, 0x7A, 0x21];

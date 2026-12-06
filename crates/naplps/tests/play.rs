@@ -8,7 +8,7 @@
 )]
 
 use naplps::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS};
-use naplps::{Canvas, Event, Player, Terminal};
+use naplps::{Canvas, Event, Player, Terminal, UnitScreenView};
 
 const SO: u8 = 0x0E;
 const ESC: u8 = 0x1B;
@@ -83,7 +83,7 @@ fn two_scenes(tenths: u8) -> Vec<u8> {
 #[test]
 fn a_wait_of_five_tenths_shows_the_earlier_picture_for_thirty_ticks() {
     // ANIM-20: on a WAIT of w tenths the stream stops for 6 x w ticks.
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let mut player = Player::new();
     let mut events = player.push(&mut terminal, &mut canvas, &two_scenes(5));
@@ -98,7 +98,7 @@ fn a_wait_of_five_tenths_shows_the_earlier_picture_for_thirty_ticks() {
     assert!(count(&canvas, 6) > 0, "tick 30: what follows the WAIT is drawn");
     assert_eq!((player.tick(), player.waiting_ticks(), player.held_bytes()), (30, 0, 0));
     // The picture is the picture drawn without waiting.
-    let mut at_once = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut at_once = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut plain = Terminal::new(4);
     let _ = plain.feed(&mut at_once, &two_scenes(5));
     let _ = plain.finish(&mut at_once);
@@ -108,7 +108,7 @@ fn a_wait_of_five_tenths_shows_the_earlier_picture_for_thirty_ticks() {
 #[test]
 fn with_delays_off_no_wait_delays_anything() {
     // ANIM-20: the viewer's setting "Paint drawings gradually" off.
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let mut player = Player::new();
     player.set_delays(false);
@@ -127,7 +127,7 @@ fn waits_are_played_whole_however_long_they_are_together() {
     for _ in 0..20 {
         stream.extend(two_scenes(60)); // 60 tenths: 360 ticks each, 7,200 in all
     }
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let mut player = Player::new();
     let _ = player.push(&mut terminal, &mut canvas, &stream);
@@ -143,7 +143,7 @@ fn waits_are_played_whole_however_long_they_are_together() {
 #[test]
 fn a_wait_ends_at_once_when_more_arrives_than_may_be_held() {
     // ANIM-20: at most MAX_WAIT_HELD_BYTES are held.
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let mut player = Player::new();
     let _ = player.push(&mut terminal, &mut canvas, &two_scenes(63));
@@ -164,7 +164,7 @@ fn a_wait_inside_a_macro_stops_the_macro_and_it_goes_on_afterwards() {
     let mut stream = define(0x20, &two_scenes(5));
     stream.extend([ESC, 0x2E, 0x20, 0x7A, SS2, 0x20]);
     stream.extend(rectangle(9, 64, 150, 16, 16));
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let (taken, events) = terminal.feed_until_wait(&mut canvas, &stream);
     assert_eq!(events, vec![Event::Wait(5)]);
@@ -174,7 +174,7 @@ fn a_wait_inside_a_macro_stops_the_macro_and_it_goes_on_afterwards() {
     assert_eq!((rest, events), (stream.len() - taken, Vec::new()));
     let _ = terminal.finish(&mut canvas);
     assert!(count(&canvas, 6) > 0 && count(&canvas, 9) > 0, "the rest of the macro, then the stream");
-    let mut at_once = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut at_once = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut plain = Terminal::new(4);
     let _ = plain.feed(&mut at_once, &stream);
     let _ = plain.finish(&mut at_once);
@@ -186,7 +186,7 @@ fn a_blink_of_five_on_and_five_off_changes_the_palette_every_thirty_ticks() {
     // ANIM-20: BLINK is played by the colour map alone; no pixel is repainted.
     let mut stream = rectangle(1, 0, 0, 32, 16);
     stream.extend([0x3F, 0x40 | (7 << 2), 0x45, 0x45, 0x40]); // BLINK to entry 7: on 5, off 5, no delay
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let mut player = Player::new();
     let _ = player.push(&mut terminal, &mut canvas, &stream);
@@ -242,7 +242,7 @@ fn defining_blink_processes_is_paid_for_at_the_processes_running() {
     // it is paid one work unit for each, and one for itself, so that defining every pair's
     // process stays within what the stream pays for (REQ-7743 item 2). Ten processes, from
     // entries 0 to 9 by BLINK's implicit repetition (section 5.3.2.7.5), cost 1 + 2 + ... + 10.
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let _ = terminal.feed(&mut canvas, &[&[SO][..], &select(0)].concat());
     let before = terminal.work_spent();

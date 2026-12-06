@@ -13,21 +13,21 @@
 
 use std::time::{Duration, Instant};
 
-use naplps::limits::{DISPLAY_FIRST_LINE, DISPLAY_LINES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
-use naplps::{Animation, Canvas, Object, ObjectKind, StrokeFont, Terminal};
+use naplps::limits::{RASTER_HEIGHT, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
+use naplps::{Animation, Canvas, Object, ObjectKind, StrokeFont, Terminal, UnitScreenView};
 
-/// The receiver's canvas, which shows raster lines 20 to 479 (DEC-6857).
+/// The receiver's canvas, the whole 960 by 540 raster (DEC-7716 item 1).
 const WIDTH: u32 = RECEIVER_CANVAS_WIDTH;
 /// See [`WIDTH`].
 const HEIGHT: u32 = RECEIVER_CANVAS_HEIGHT;
 /// The colour map's bits: the sample pages use 16 entries.
 const PALETTE_BITS: u32 = 4;
-/// The moving object's width in dots: 16/256 of the unit screen is 30 dots of the 480 across,
+/// The moving object's width in dots: 16/256 of the unit screen is 60 dots of the 960 across,
 /// and one more for the rectangle's far edge.
-const SIDE_ACROSS: u16 = 31;
-/// Its height in lines: 16/256 of the unit screen is 36.8 lines of the display area's 460 shown
-/// as 25/32 of it, rounded at both edges to 38.
-const SIDE_DOWN: u16 = 38;
+const SIDE_ACROSS: u16 = 61;
+/// Its height in lines: 16/256 of the unit screen is 60 lines too, units being square
+/// (DEC-7716 item 2), and one more for the far edge.
+const SIDE_DOWN: u16 = 61;
 /// The moves measured, each of [`STEP`] pixels to the right: a second of animation at one move
 /// a tick.
 const MOVES: i16 = 60;
@@ -36,7 +36,7 @@ const STEP: i16 = 4;
 /// Where the object starts.
 const START: (i16, i16) = (100, 200);
 /// The most pixels one move may repaint: the rectangle that holds the object before and
-/// after, 35 by 38, which is 1,330. The whole picture is 220,800.
+/// after, 65 by 61, which is 3,965. The whole picture is 518,400.
 const MOVE_PIXELS_BUDGET: u64 = (SIDE_ACROSS as u64 + STEP as u64) * SIDE_DOWN as u64;
 
 /// A page of the repository's own samples with a good deal of drawing in it.
@@ -63,7 +63,7 @@ fn sprite() -> Object {
         width: SIDE_ACROSS,
         height: SIDE_DOWN,
         origin_x: 0,
-        origin_y: i16::try_from(DISPLAY_FIRST_LINE + DISPLAY_LINES).unwrap() - i16::try_from(SIDE_DOWN).unwrap(),
+        origin_y: i16::try_from(RASTER_HEIGHT).unwrap() - i16::try_from(SIDE_DOWN).unwrap(),
         cover: 0,
         hover: 0,
         pressed: 0,
@@ -101,14 +101,14 @@ fn median(mut times: Vec<Duration>) -> Duration {
 fn moving_an_object_repaints_its_own_rectangles_and_not_the_page() {
     // Before: each move draws the stream again and composes the whole picture.
     let mut before_times = Vec::new();
-    let mut last_before = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut last_before = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
     let mut draw_times = Vec::new();
     for step in 1..=MOVES {
         let started = Instant::now();
-        let mut background = Canvas::new(WIDTH, HEIGHT).unwrap();
+        let mut background = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
         let (mut terminal, draw) = drawn(&mut background);
         assert!(terminal.set_animation(1, moved(step)));
-        let mut presented = Canvas::new(WIDTH, HEIGHT).unwrap();
+        let mut presented = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
         terminal.compose(&background, &mut presented).unwrap();
         before_times.push(started.elapsed());
         draw_times.push(draw);
@@ -116,9 +116,9 @@ fn moving_an_object_repaints_its_own_rectangles_and_not_the_page() {
     }
 
     // After: the stream's picture is kept, and a move repaints what it damaged.
-    let mut background = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut background = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
     let (mut terminal, _) = drawn(&mut background);
-    let mut presented = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut presented = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
     let started = Instant::now();
     terminal.compose(&background, &mut presented).unwrap();
     let whole_compose = started.elapsed();

@@ -17,7 +17,7 @@ use crate::limits::{
     LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
     object_state_bytes,
 };
-use crate::surface::{Canvas, Rect, Window, join, raster_dot, raster_shift};
+use crate::surface::{Canvas, Rect, UnitScreenView, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
 
 /// The last macro code, 7/15 (section 6.2.2: the 96 macro names are 2/0 to 7/15).
@@ -80,15 +80,15 @@ pub struct Object {
     pub layer: u8,
     /// The order within the layer, lowest drawn first.
     pub order: i8,
-    /// The raster dot of the rectangle's left (DEC-6853, `docs/naplps-raster.md` RAS-4: the
-    /// 480 by 500 teletext raster, the origin at its top left).
+    /// The raster dot of the rectangle's left (DEC-7716 item 1, `docs/naplps-raster.md` RAS-4:
+    /// the 960 by 540 raster, the origin at its top left).
     pub x: i16,
     /// The raster line of the rectangle's top.
     pub y: i16,
-    /// Dots across, 1 to 480 ([`crate::limits::RASTER_WIDTH`]): the rectangle is dots `x` to
+    /// Dots across, 1 to 960 ([`crate::limits::RASTER_WIDTH`]): the rectangle is dots `x` to
     /// `x` + `width` − 1.
     pub width: u16,
-    /// Lines down, 1 to 500 ([`crate::limits::RASTER_HEIGHT`]): the rectangle is lines `y` to
+    /// Lines down, 1 to 540 ([`crate::limits::RASTER_HEIGHT`]): the rectangle is lines `y` to
     /// `y` + `height` − 1.
     pub height: u16,
     /// The raster dot at which the macro, drawn where the stream would draw it, puts what is to
@@ -387,9 +387,9 @@ impl Terminal {
     }
 
     /// The bounding rectangle of object `number` as its state stands, in raster dots, cut to the
-    /// raster of 480 by 500 (ANIM-13, RAS-4); `None` while it does not exist, is not shown, or
+    /// raster of 960 by 540 (ANIM-13, RAS-4); `None` while it does not exist, is not shown, or
     /// lies wholly outside. Collision and pointer tests are made on these rectangles, never on
-    /// pixels. A rectangle reaching rows 0 or 24 keeps those lines, where nothing is drawn.
+    /// pixels.
     #[must_use]
     pub fn bounds(&self, number: u16) -> Option<Rect> {
         let placed = self.placed_by_number(number)?;
@@ -398,8 +398,7 @@ impl Terminal {
 
     /// The numbers of the objects a pointer at raster dot (`x`, `y`) is inside, in the order
     /// they are drawn: each object that is shown, detectable and whose bounds hold the dot
-    /// (ANIM-11, picking; RAS-4). A dot of rows 0 or 24 picks an object whose bounds reach it.
-    /// Nothing else of a NAPLPS picture can be picked.
+    /// (ANIM-11, picking; RAS-4). Nothing else of a NAPLPS picture can be picked.
     #[must_use]
     pub fn objects_at(&self, x: u32, y: u32) -> Vec<u16> {
         self.drawing_order()
@@ -412,13 +411,13 @@ impl Terminal {
     }
 
     /// The numbers of the objects a pointer at pixel (`x`, `y`) of a canvas of `width` by
-    /// `height`, showing the display area, is inside, in the order they are drawn:
-    /// [`Terminal::objects_at`] of the raster dot the canvas pixel's centre lies in
-    /// ([`crate::raster_dot`]), so a pointer picks an object exactly where [`Terminal::compose`]
-    /// can draw it ([`Rect::on_canvas`]). On the receiver's canvas it is the dot (`x`, `y` + 20).
+    /// `height` showing `view` is inside, in the order they are drawn: [`Terminal::objects_at`]
+    /// of the raster dot the canvas pixel's centre lies in ([`crate::raster_dot`]), so a pointer
+    /// picks an object exactly where [`Terminal::compose`] can draw it ([`Rect::on_canvas`]). On
+    /// the receiver's canvas it is the dot (`x`, `y`).
     #[must_use]
-    pub fn objects_on_canvas(&self, x: u32, y: u32, width: u32, height: u32) -> Vec<u16> {
-        let (across, down) = raster_dot(x, y, width, height);
+    pub fn objects_on_canvas(&self, x: u32, y: u32, width: u32, height: u32, view: UnitScreenView) -> Vec<u16> {
+        let (across, down) = raster_dot(x, y, width, height, view);
         self.objects_at(across, down)
     }
 
@@ -454,7 +453,7 @@ impl Terminal {
                 }
             }
         }
-        let objects = objects.and_then(|rect| rect.on_canvas(presented.width(), presented.height()));
+        let objects = objects.and_then(|rect| rect.on_canvas(presented.width(), presented.height(), presented.view()));
         join(self.scene.pending, objects).and_then(|rect| rect.intersection(&whole))
     }
 
@@ -463,15 +462,18 @@ impl Terminal {
     /// the damaged rectangle is filled from the background, then every object reaching into it
     /// is drawn, clipped to it, in order of layer, order and number. The stream is not drawn
     /// again. An object's rectangle and move are in raster dots (ANIM-11, RAS-4), so it is
-    /// clipped to [`Rect::on_canvas`] of its rectangle, nothing on rows 0 and 24, and its
+    /// clipped to [`Rect::on_canvas`] of its rectangle and its
     /// drawing moved by the same distance in the canvas's sub-pixels ([`crate::raster_shift`]). Returns the rectangle of `presented` whose pixels changed, which
     /// [`Terminal::take_damage`] then also reports.
     ///
     /// # Errors
     ///
-    /// [`Error::CanvasSize`] when the two canvases differ in size.
+    /// [`Error::CanvasSize`] when the two canvases differ in size or view.
     pub fn compose(&mut self, background: &Canvas, presented: &mut Canvas) -> Result<Option<Rect>, Error> {
-        if background.width() != presented.width() || background.height() != presented.height() {
+        if background.width() != presented.width()
+            || background.height() != presented.height()
+            || background.view() != presented.view()
+        {
             return Err(Error::CanvasSize);
         }
         let Some(area) = self.pending(presented) else { return Ok(None) };
@@ -488,12 +490,12 @@ impl Terminal {
             .into_iter()
             .map(|(object, placed)| (placed, object.origin_x, object.origin_y))
             .collect();
-        let (width, height) = (presented.width(), presented.height());
+        let (width, height, view) = (presented.width(), presented.height(), presented.view());
         // TODO-6844: every object's drawing in this composing is paid for from one allowance,
         // so that a page of many objects whose macros fill the screen costs a bounded time.
         let mut work = Work::with(MAX_COMPOSE_WORK);
         for (placed, origin_x, origin_y) in order {
-            let on_canvas = placed.rect.and_then(|rect| rect.on_canvas(width, height));
+            let on_canvas = placed.rect.and_then(|rect| rect.on_canvas(width, height, view));
             let Some(clip) = on_canvas.and_then(|rect| rect.intersection(&area)) else { continue };
             match placed.content {
                 Content::Nothing => {}
@@ -511,7 +513,7 @@ impl Terminal {
                     // ANIM-11, RAS-4: every point moved by (x - origin x, y - origin y) dots.
                     let across = i64::from(placed.x).saturating_sub(i64::from(origin_x));
                     let down = i64::from(placed.y).saturating_sub(i64::from(origin_y));
-                    let shift = raster_shift(across, down, width, height);
+                    let shift = raster_shift(across, down, width, height, view);
                     self.draw_macro(&mut Window { canvas: presented, shift, clip }, code, &mut work);
                 }
             }

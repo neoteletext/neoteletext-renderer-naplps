@@ -1,9 +1,9 @@
-//! `docs/naplps-raster.md` RAS-2 on the renderer itself (DEC-6853, DEC-6857): every one of the
-//! raster's 240,000 dots, written by `dot_steps` rounded to nearest at four-byte and at six-byte
-//! operands and read back as the renderer reads an operand, lands on exactly that dot; drawn
-//! after DOMAIN on the receiver's 480 by 460 canvas it lights pixel (X, Y − 20) for lines 20 to
-//! 479 and nothing for rows 0 and 24; and on 960 by 920 and 1,440 by 1,380 it lights the dot's
-//! whole k by k block of pixels from (kX, k(Y − 20)) (TODO-6873).
+//! `docs/naplps-raster.md` RAS-2 on the renderer itself (DEC-7716 items 1, 2 and 6): every one of
+//! the raster's 518,400 dots, written by `dot_steps` rounded to nearest at four-byte and at
+//! six-byte operands and read back as the renderer reads an operand, lands on exactly that dot;
+//! drawn after DOMAIN on the receiver's 960 by 540 canvas it lights pixel (X, Y); and on 1,920
+//! by 1,080 and 2,880 by 1,620 it lights the dot's whole k by k block of pixels from (kX, kY)
+//! (TODO-6873, TODO-7718 acceptance (a)).
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -14,9 +14,9 @@
 )]
 
 use naplps::fixed::{FRACTION_BITS, Unit};
-use naplps::limits::{DISPLAY_FIRST_LINE, DISPLAY_LINES, RASTER_HEIGHT, RASTER_WIDTH};
+use naplps::limits::{CELL_HEIGHT, CELL_WIDTH, RASTER_HEIGHT, RASTER_WIDTH};
 use naplps::operand::{Domain, Reader};
-use naplps::{Canvas, Rounding, Terminal, dot_of_point, dot_steps, multi_value_operand};
+use naplps::{Canvas, Rounding, Terminal, UnitScreenView, dot_of_point, dot_steps, multi_value_operand};
 
 const SO: u8 = 0x0E;
 /// DOMAIN (section 5.3.2.2).
@@ -72,12 +72,11 @@ fn every_dot_written_and_read_back_is_that_dot() {
 #[test]
 fn every_dot_drawn_lights_its_pixels_on_the_receivers_canvas_and_its_whole_multiples() {
     // RAS-2: a point written at each dot, line by line, lights exactly the pixels of that line
-    // on the receiver's canvas, the dot's pixel (X, Y − 20), and none for the lines of rows 0
-    // and 24; on k times the canvas it lights the k by k pixels from (kX, k(Y − 20)), every pixel
-    // of the dot (TODO-6873).
+    // on the receiver's canvas, the dot's pixel (X, Y); on k times the canvas it lights the k by
+    // k pixels from (kX, kY), every pixel of the dot (TODO-6873).
     for bytes in OPERAND_BYTES {
         for scale in [1, 2, 3] {
-            let (width, height) = (RASTER_WIDTH * scale, DISPLAY_LINES * scale);
+            let (width, height) = (RASTER_WIDTH * scale, RASTER_HEIGHT * scale);
             for y in 0..RASTER_HEIGHT {
                 let mut stream = vec![SO];
                 stream.extend(domain(bytes));
@@ -86,7 +85,7 @@ fn every_dot_drawn_lights_its_pixels_on_the_receivers_canvas_and_its_whole_multi
                 for x in 0..RASTER_WIDTH {
                     stream.extend(operand(x, y, bytes));
                 }
-                let mut canvas = Canvas::new(width, height).unwrap();
+                let mut canvas = Canvas::new(width, height, UnitScreenView::NEOTELETEXT).unwrap();
                 let mut terminal = Terminal::new(4);
                 let _ = terminal.feed(&mut canvas, &stream);
                 let _ = terminal.finish(&mut canvas);
@@ -100,15 +99,11 @@ fn every_dot_drawn_lights_its_pixels_on_the_receivers_canvas_and_its_whole_multi
                         .filter(|&(column, row)| canvas.pixel(column, row) == Some(white))
                         .collect()
                 });
-                let on_display = (DISPLAY_FIRST_LINE..DISPLAY_FIRST_LINE + DISPLAY_LINES).contains(&y);
-                let expected: Vec<(u32, u32)> = if on_display {
-                    let top = scale * (y - DISPLAY_FIRST_LINE);
-                    (top..top + scale).flat_map(|row| (0..scale * RASTER_WIDTH).map(move |x| (x, row))).collect()
-                } else {
-                    Vec::new()
-                };
+                let top = scale * y;
+                let expected: Vec<(u32, u32)> =
+                    (top..top + scale).flat_map(|row| (0..scale * RASTER_WIDTH).map(move |x| (x, row))).collect();
                 let written = damage.map_or(0, |rect| rect.area());
-                assert_eq!(written, if on_display { u64::from(scale * RASTER_WIDTH * scale) } else { 0 });
+                assert_eq!(written, u64::from(scale * RASTER_WIDTH * scale));
                 assert_eq!(lit, expected, "{bytes} bytes, {width} by {height}, line {y}");
             }
         }
@@ -133,26 +128,27 @@ fn rect(x: u32, y: u32, width: u32, height: u32, entry: u8) -> Vec<u8> {
 
 #[test]
 fn cells_written_by_rect_cover_exactly_their_dots_on_every_whole_multiple() {
-    // RAS-6 and TODO-6873: two cells of row 1 side by side, and the cell below the first, each
-    // filled by `rect` in its own entry, cover exactly their 12 by 20 dots, every canvas pixel
-    // of each dot and no pixel of a neighbour's, on the receiver's canvas and on twice and three
-    // times it.
-    let cells = [(0, 20, 3_u8), (12, 20, 4), (0, 40, 5)];
+    // RAS-6 and TODO-6873: two cells of row 1 side by side, the cell below the first, and the
+    // last cell of the last row (DEC-7716 item 4: 80 by 27 cells), each filled by `rect` in its
+    // own entry, cover exactly their 12 by 20 dots, every canvas pixel of each dot and no pixel
+    // of a neighbour's, on the receiver's canvas and on twice and three times it.
+    let last = (RASTER_WIDTH - CELL_WIDTH, RASTER_HEIGHT - CELL_HEIGHT, 6_u8);
+    let cells = [(0, CELL_HEIGHT, 3_u8), (CELL_WIDTH, CELL_HEIGHT, 4), (0, 2 * CELL_HEIGHT, 5), last];
     for scale in [1, 2, 3] {
-        let (width, height) = (RASTER_WIDTH * scale, DISPLAY_LINES * scale);
+        let (width, height) = (RASTER_WIDTH * scale, RASTER_HEIGHT * scale);
         let mut stream = vec![SO];
         stream.extend(domain(6));
         for &(x, y, entry) in &cells {
-            stream.extend(rect(x, y, 12, 20, entry));
+            stream.extend(rect(x, y, CELL_WIDTH, CELL_HEIGHT, entry));
         }
-        let mut canvas = Canvas::new(width, height).unwrap();
+        let mut canvas = Canvas::new(width, height, UnitScreenView::NEOTELETEXT).unwrap();
         let mut terminal = Terminal::new(4);
         let _ = terminal.feed(&mut canvas, &stream);
         let _ = terminal.finish(&mut canvas);
         for &(x, y, entry) in &cells {
-            let (left, top) = (scale * x, scale * (y - DISPLAY_FIRST_LINE));
-            let expected: Vec<(u32, u32)> = (top..top + 20 * scale)
-                .flat_map(|row| (left..left + 12 * scale).map(move |column| (column, row)))
+            let (left, top) = (scale * x, scale * y);
+            let expected: Vec<(u32, u32)> = (top..top + CELL_HEIGHT * scale)
+                .flat_map(|row| (left..left + CELL_WIDTH * scale).map(move |column| (column, row)))
                 .collect();
             let lit: Vec<(u32, u32)> = (0..height)
                 .flat_map(|row| (0..width).map(move |column| (column, row)))

@@ -23,16 +23,17 @@
 //! a second that its caller says have passed, and with a [`Pace`] gives the stream to the
 //! terminal at a serial line's speed (DEC-7031 item 3).
 //!
-//! Every place NeoTeletext defines on a NAPLPS page is a dot of the 480 by 500 teletext raster,
-//! and the receiver draws the display area on a canvas of [`limits::RECEIVER_CANVAS_WIDTH`] by
-//! [`limits::RECEIVER_CANVAS_HEIGHT`] placed at raster line [`limits::DISPLAY_FIRST_LINE`]
-//! (DEC-6853, DEC-6857): [`dot_steps`] writes a dot as an operand, [`dot_of_point`] reads one
-//! back, [`raster_dot`] and [`Rect::on_canvas`] go between dots and any canvas's pixels.
+//! Every place NeoTeletext defines on a NAPLPS page is a dot of the page's 960 by 540 raster
+//! ([`limits::RASTER_WIDTH`] by [`limits::RASTER_HEIGHT`], DEC-7715, DEC-7716), and the receiver
+//! draws the whole raster on a canvas of [`limits::RECEIVER_CANVAS_WIDTH`] by
+//! [`limits::RECEIVER_CANVAS_HEIGHT`] showing [`UnitScreenView::NEOTELETEXT`], 9/16 of the unit
+//! screen's height: [`dot_steps`] writes a dot as an operand, [`dot_of_point`] reads one back,
+//! [`raster_dot`] and [`Rect::on_canvas`] go between dots and any canvas's pixels.
 //!
 //! ```
 //! use naplps::limits::{RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
-//! use naplps::{Canvas, Terminal};
-//! let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT).unwrap();
+//! use naplps::{Canvas, Terminal, UnitScreenView};
+//! let mut canvas = Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap();
 //! let mut terminal = Terminal::new(4);
 //! // SO, then RECT FILLED from the drawing point (0, 0): half the screen wide, a quarter high.
 //! terminal.feed(&mut canvas, &[0x0E, 0x31, 0x51, 0x40, 0x40]);
@@ -75,7 +76,7 @@ pub use font::{FontSet, Glyph, StrokeFont};
 pub use palette::{Blink, Palette, Rgb};
 pub use play::{Pace, Player};
 pub use raster::{FillPattern, LineTexture};
-pub use surface::{Canvas, Rect, dot_scale, raster_dot, raster_shift};
+pub use surface::{Canvas, Rect, UnitScreenView, dot_scale, raster_dot, raster_shift};
 pub use teletext::{TELETEXT_SET_COUNT, TELETEXT_SETS};
 pub use terminal::{
     Act, Animation, CharSet, Diagnostics, Event, Look, Object, ObjectKind, REFUSAL_KINDS, Refusal, Terminal, Validator,

@@ -11,7 +11,7 @@
 
 use naplps::JoinForm::{Final, Initial, Isolated, Medial};
 use naplps::teletext::designation_of;
-use naplps::{BitmapSet, Canvas, JoinForm, JoiningType, Terminal};
+use naplps::{BitmapSet, Canvas, JoinForm, JoiningType, Terminal, UnitScreenView};
 
 const ESC: u8 = 0x1B;
 const LF: u8 = 0x0A;
@@ -92,7 +92,7 @@ fn terminal() -> Terminal {
 
 /// Draws `text` after the preamble, fed whole, and returns the canvas.
 fn draw(text: &[u8]) -> Canvas {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = terminal();
     let mut bytes = preamble();
     bytes.extend_from_slice(text);
@@ -177,7 +177,7 @@ fn a_set_without_joining_data_is_not_joined() {
     set.set_glyph(BEH.0, &rows).unwrap();
     let mut terminal = Terminal::new(4);
     terminal.set_teletext_set(PERSIAN, set).unwrap();
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut bytes = preamble();
     bytes.extend([BEH.0; 3]);
     terminal.feed(&mut canvas, &bytes);
@@ -191,7 +191,7 @@ fn a_set_without_joining_data_is_not_joined() {
 fn joining_holds_across_calls() {
     let mut bytes = preamble();
     bytes.extend(codes(&[MEEM, ALEF, LAM, SIN]));
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = terminal();
     for byte in &bytes {
         terminal.feed(&mut canvas, core::slice::from_ref(byte));

@@ -10,7 +10,7 @@
 )]
 
 use naplps::teletext::designation_of;
-use naplps::{BitmapSet, Canvas, TELETEXT_SET_COUNT, Terminal};
+use naplps::{BitmapSet, Canvas, TELETEXT_SET_COUNT, Terminal, UnitScreenView};
 
 /// A canvas on which the default character field (1/40 by 5/128 of the unit screen, section
 /// 5.3.2.3) is 12 by 20 pixels, the teletext cell: 480 wide, and 25/32 of a unit 512 high.
@@ -88,7 +88,7 @@ fn chart(codes: impl Iterator<Item = u8>) -> Vec<u8> {
 }
 
 fn draw(bytes: &[u8]) -> Canvas {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = terminal();
     // Two lines down, so that the first line's field lies wholly on the canvas.
     terminal.feed(&mut canvas, &[LF, LF]);
@@ -103,7 +103,7 @@ fn lit(canvas: &Canvas, x: u32, y: u32) -> bool {
 
 /// The top left pixel of the first character: where a solid glyph's pixels begin.
 fn origin() -> (u32, u32) {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     let mut solid = BitmapSet::new(12, 20).unwrap();
     solid.set_glyph(0x41, &[ROW_MASK; CELL_HEIGHT as usize]).unwrap();
@@ -243,7 +243,7 @@ fn a_private_designation_that_is_no_set_designates_the_null_set() {
 #[test]
 fn a_set_without_glyphs_advances_the_cursor_and_draws_nothing() {
     let origin = origin();
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     terminal.set_teletext_set(1, set(1)).unwrap();
     let mut bytes = vec![LF, LF];
@@ -265,7 +265,7 @@ fn a_set_number_past_the_last_is_refused() {
 
 #[test]
 fn the_screen_colour_follows_clear_screen() {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(4);
     assert_eq!(terminal.screen_colour(), 0, "nominal black at power-up");
     // RESET with 010 in bits 4 to 6 (Table 15): the display is cleared to the drawing colour.

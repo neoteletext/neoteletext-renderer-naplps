@@ -15,7 +15,7 @@
 )]
 
 use naplps::limits::{MAX_WAIT_HELD_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TENTH_TICKS};
-use naplps::{Canvas, Event, Pace, Player, Rgb, StrokeFont, Terminal};
+use naplps::{Canvas, Event, Pace, Player, Rgb, StrokeFont, Terminal, UnitScreenView};
 
 const SO: u8 = 0x0E;
 /// SELECT COLOR (ANSI X3.110-1983 section 5.3.2.6).
@@ -68,7 +68,7 @@ fn terminal() -> Terminal {
 }
 
 fn canvas() -> Canvas {
-    Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT).unwrap()
+    Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap()
 }
 
 /// A terminal, its canvas and a player at tick 0 with `pace`.

@@ -33,7 +33,7 @@ const HEIGHT: usize = 400;
 const CELL_WIDTH: usize = 12;
 const CELL_HEIGHT: usize = 20;
 const PER_LINE: usize = 16;
-/// The bytes before a picture's pixels: `P6\n480 400\n255\n`, and the same for 480 by 500.
+/// The bytes before a 480 by 400 picture's pixels: `P6\n480 400\n255\n`.
 const HEADER: usize = 15;
 
 /// The engine's checkout: `NEOTELETEXT_ENGINE`, or the sibling of this repository's checkout.
@@ -229,10 +229,10 @@ fn a_persian_word_joins_as_the_engine_joins_it() {
     }
 }
 
-/// RAS-8's full page: 23 rows of 40 characters, row r column c the G0 Latin English code
-/// 0x21 + ((r + c) mod 94).
-const TEXT_ROWS: std::ops::RangeInclusive<u32> = 1..=23;
-const TEXT_COLUMNS: u32 = 40;
+/// RAS-8's full page on the 960 by 540 raster: 27 rows of 80 characters (DEC-7716 item 4), row
+/// r column c the G0 Latin English code 0x21 + ((r + c) mod 94).
+const TEXT_ROWS: std::ops::Range<u32> = 0..naplps::limits::TEXT_ROWS;
+const TEXT_COLUMNS: u32 = naplps::limits::TEXT_COLUMNS;
 /// The printable codes of a 94-character set, 2/1 to 7/14.
 const FIRST_PRINTABLE: u32 = 0x21;
 const PRINTABLE_CODES: u32 = 94;
@@ -260,19 +260,19 @@ const MODE_TWO: [u8; 3] = [0x3E, 0x40 | (7 << 2), 0x40 | (8 << 2)];
 const POINT_SET: u8 = 0x24;
 const WHITE: [u8; 3] = [255, 255, 255];
 const BLUE: [u8; 3] = [0, 0, 255];
-const BLACK: [u8; 3] = [0, 0, 0];
-/// The raster, which `naplps-render` draws by default (RAS-11).
-const RASTER_WIDTH: usize = 480;
-const RASTER_HEIGHT: usize = 500;
+/// The raster, which `naplps-render` draws by default (RAS-11, DEC-7716 item 1).
+const RASTER_WIDTH: usize = naplps::limits::RASTER_WIDTH as usize;
+const RASTER_HEIGHT: usize = naplps::limits::RASTER_HEIGHT as usize;
 
 /// The code of row `row`, column `column` of the page.
 fn page_code(row: u32, column: u32) -> u8 {
     u8::try_from(FIRST_PRINTABLE + (row + column) % PRINTABLE_CODES).unwrap()
 }
 
-/// The page's bytes, written as RAS-8 says a writer writes text: a six-byte DOMAIN, the TEXT
-/// field of 3,276 by 4,452 steps (`unit_steps` rounded down), and each row as one run from the
-/// point of the dot (12 c, 20 r + 19) with c = 0, rounded down on both axes (`dot_steps`).
+/// The page's bytes, written as DEC-7716 item 4 says a writer writes text: a six-byte DOMAIN,
+/// the TEXT field of 1,638 by 2,730 steps (12 and 20 dots of 960, `unit_steps` rounded down),
+/// and each row as one run from the point of the dot (12 c, 20 r + 19) with c = 0, rounded down
+/// on both axes (`dot_steps`).
 fn text_page() -> Vec<u8> {
     use naplps::{Rounding, dot_steps, multi_value_operand, unit_steps};
     let number = TELETEXT_SETS.iter().position(|name| *name == LATIN_ENGLISH).unwrap();
@@ -282,9 +282,10 @@ fn text_page() -> Vec<u8> {
     bytes.extend(DOMAIN_SIX);
     multi_value_operand(0, 0, OPERAND_BYTES, &mut bytes);
     bytes.extend(TEXT);
-    let across = unit_steps(1, i64::from(TEXT_COLUMNS), OPERAND_BYTES, Rounding::Down);
-    let up = unit_steps(20 * 25, 32 * 460, OPERAND_BYTES, Rounding::Down);
-    assert_eq!((across, up), (3_276, 4_452), "RAS-8 item 1");
+    let raster_width = i64::from(naplps::limits::RASTER_WIDTH);
+    let across = unit_steps(i64::from(naplps::limits::CELL_WIDTH), raster_width, OPERAND_BYTES, Rounding::Down);
+    let up = unit_steps(i64::from(naplps::limits::CELL_HEIGHT), raster_width, OPERAND_BYTES, Rounding::Down);
+    assert_eq!((across, up), (1_638, 2_730), "DEC-7716 item 4");
     multi_value_operand(across, up, OPERAND_BYTES, &mut bytes);
     bytes.extend(MODE_TWO);
     bytes.extend([SI, ESC, INTO_G0]);
@@ -304,8 +305,8 @@ fn text_page() -> Vec<u8> {
 /// precision and drawn by `naplps-render` with the engine's Noto Teletext glyphs puts every
 /// character exactly on its 12 by 20 cell, glyph column k on dot 12 c + k and glyph row j on
 /// line 20 r + j, the glyph's dots in the drawing colour on the field's background (colour mode
-/// 2), across a whole 40-cell run from one point; and nothing is written on rows 0 and 24. The
-/// page's bytes are the shared example `naplps-text-page` (neoteletext-common
+/// 2), across a whole 80-cell run from one point, on all 27 rows (DEC-7716 item 4; TODO-7718
+/// acceptance (b)). The page's bytes are the shared example `naplps-text-page` (neoteletext-common
 /// `docs/picture-examples.jsonl`), written to `naplps-text-page.hex` beside the picture.
 #[test]
 #[ignore = "needs the engine's checkout at ~/devel/neoteletext-renderer-teletext (or NEOTELETEXT_ENGINE); scripts/check.sh full runs it"]
@@ -344,10 +345,5 @@ fn a_full_page_of_text_puts_every_character_on_its_noto_cell() {
             }
         }
     }
-    assert_eq!(wrong_cells, [], "every one of the 920 cells is exactly its glyph");
-    for y in (0..CELL_HEIGHT).chain(RASTER_HEIGHT - CELL_HEIGHT..RASTER_HEIGHT) {
-        for x in 0..RASTER_WIDTH {
-            assert_eq!(at(x, y), BLACK, "({x}, {y}) of rows 0 and 24 is not written");
-        }
-    }
+    assert_eq!(wrong_cells, [], "every one of the 2,160 cells is exactly its glyph");
 }

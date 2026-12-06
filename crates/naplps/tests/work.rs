@@ -19,7 +19,8 @@ use naplps::limits::{
     RECEIVER_CANVAS_WIDTH, WORK_CAP, WORK_PER_BYTE,
 };
 use naplps::{
-    BitmapSet, Canvas, Event, Object, ObjectKind, Refusal, StrokeFont, TELETEXT_SET_COUNT, Terminal, Validator,
+    BitmapSet, Canvas, Event, Object, ObjectKind, Refusal, StrokeFont, TELETEXT_SET_COUNT, Terminal, UnitScreenView,
+    Validator,
 };
 
 /// The colour map's bits: 16 entries, as the sample pages use.
@@ -106,7 +107,7 @@ fn macro_calls() -> Vec<u8> {
 
 /// A receiver's canvas: the teletext raster's display area.
 fn receiver_canvas() -> Canvas {
-    Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT).unwrap()
+    Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap()
 }
 
 /// The most a stream of `bytes` may spend.

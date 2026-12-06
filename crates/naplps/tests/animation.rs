@@ -10,10 +10,12 @@
 )]
 
 use naplps::limits::{
-    DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
-    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, object_state_bytes,
+    CELL_HEIGHT, CELL_WIDTH, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
+    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TEXT_COLUMNS, TEXT_ROWS, object_state_bytes,
 };
-use naplps::{Animation, Canvas, Error, Look, Object, ObjectKind, Rect, Terminal, dot_scale, raster_dot};
+use naplps::{
+    Animation, Canvas, Error, Look, Object, ObjectKind, Rect, Terminal, UnitScreenView, dot_scale, raster_dot,
+};
 
 const SO: u8 = 0x0E;
 const ESC: u8 = 0x1B;
@@ -31,15 +33,23 @@ const RECT_FILLED: u8 = 0x31;
 const POINT_SET: u8 = 0x24;
 /// WAIT and its fixed-format byte (section 5.3.2.8).
 const WAIT: [u8; 2] = [0x3D, 0x5C];
-/// The receiver's canvas, 480 by 460, which shows raster lines 20 to 479 (DEC-6857): an
-/// object's dot (x, y) is its pixel (x, y − 20).
+/// The receiver's canvas, 960 by 540, which is the raster (DEC-7716 item 1): an object's dot
+/// (x, y) is its pixel (x, y).
 const WIDTH: u32 = RECEIVER_CANVAS_WIDTH;
 /// See [`WIDTH`].
 const HEIGHT: u32 = RECEIVER_CANVAS_HEIGHT;
-/// The raster line of the canvas's first row.
-const TOP: u32 = DISPLAY_FIRST_LINE;
-/// The raster line after the display area's last.
-const FOOT: u32 = DISPLAY_FIRST_LINE + DISPLAY_LINES;
+/// The raster line of the receiver's canvas's first row.
+const TOP: u32 = 0;
+/// The raster line after the raster's last.
+const FOOT: u32 = RASTER_HEIGHT;
+
+/// The view a test canvas of `width` by `height` shows: NeoTeletext's on a whole multiple of the
+/// raster, PP3's on any other size, so that the tests on other sizes also cover a view that
+/// shows more than the raster (DEC-7716 item 3).
+fn view_for(width: u32, height: u32) -> UnitScreenView {
+    let multiple = width.is_multiple_of(RASTER_WIDTH) && height * RASTER_WIDTH == width * RASTER_HEIGHT;
+    if multiple { UnitScreenView::NEOTELETEXT } else { UnitScreenView::PP3 }
+}
 
 /// A three-byte coordinate pair in the default domain: (`x`/256, `y`/256) of the unit screen
 /// (section 5.3.2.2.3: three bits of x and three of y a byte, the sign first).
@@ -139,8 +149,8 @@ impl Page {
     fn sized(stream: &[u8], width: u32, height: u32) -> Self {
         let mut page = Self {
             terminal: Terminal::new(4),
-            background: Canvas::new(width, height).unwrap(),
-            presented: Canvas::new(width, height).unwrap(),
+            background: Canvas::new(width, height, view_for(width, height)).unwrap(),
+            presented: Canvas::new(width, height, view_for(width, height)).unwrap(),
         };
         page.feed(stream);
         page.compose();
@@ -159,7 +169,7 @@ impl Page {
 
     /// The picture composed whole, from nothing.
     fn whole(&mut self) -> Canvas {
-        let mut whole = Canvas::new(WIDTH, HEIGHT).unwrap();
+        let mut whole = Canvas::new(WIDTH, HEIGHT, view_for(WIDTH, HEIGHT)).unwrap();
         self.terminal.invalidate();
         let _ = self.terminal.compose(&self.background, &mut whole).unwrap();
         self.terminal.invalidate();
@@ -203,9 +213,9 @@ fn differing(a: &Canvas, b: &Canvas, width: u32, height: u32) -> Vec<(u32, u32)>
     differing
 }
 
-/// Macro 2/0: a rectangle of entry 3, 32/256 by 16/256 of the unit screen, from (0, 0): 61 by
-/// 38 pixels at the bottom left of the receiver's canvas (60 dots and 36.8 lines, and the pixel
-/// of the far edge).
+/// Macro 2/0: a rectangle of entry 3, 32/256 by 16/256 of the unit screen, from (0, 0): 121 by
+/// 61 pixels at the bottom left of the receiver's canvas (120 dots and 60 lines, units being
+/// square, and the pixel of the far edge).
 fn small_macro() -> Vec<u8> {
     define(0x20, &rectangle(3, 0, 0, 32, 16))
 }
@@ -215,7 +225,7 @@ fn small_macro() -> Vec<u8> {
 #[test]
 fn stream_drawing_reports_the_rectangle_it_changed() {
     // ANIM-4: the rectangle of pixels written since the caller last took it.
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, view_for(WIDTH, HEIGHT)).unwrap();
     let mut terminal = Terminal::new(4);
     assert_eq!(terminal.take_damage(), None);
     let _ = terminal.feed(&mut canvas, &rectangle(5, 64, 32, 32, 16));
@@ -239,7 +249,7 @@ fn no_pixel_outside_the_damage_changes_for_random_streams() {
         state ^= state << 17;
         state
     };
-    let mut canvas = Canvas::new(160, 120).unwrap();
+    let mut canvas = Canvas::new(160, 120, view_for(160, 120)).unwrap();
     let mut terminal = Terminal::new(4);
     for _ in 0..40 {
         let before = canvas.clone();
@@ -267,7 +277,7 @@ fn an_object_at_two_positions_gives_the_same_pixels_moved() {
     page.terminal.set_objects(&[macro_object(1, 0x20, 100, 50)]).unwrap();
     page.compose();
     let first = extent(&page.presented, 3).expect("the object is drawn");
-    assert_eq!((first.x, first.width), (100, 61), "the macro's left edge is at the object's x");
+    assert_eq!((first.x, first.width), (100, 121), "the macro's left edge is at the object's x");
     assert_eq!(first.bottom() + TOP, 50 + 96, "the macro's bottom row is the object's bottom line");
     let pixels = count(&page.presented, 3);
     assert!(page.terminal.set_animation(1, Animation { position: Some((300, 200)), ..Animation::default() }));
@@ -297,7 +307,7 @@ fn an_object_is_written_only_inside_its_rectangle() {
     assert_eq!(
         extent(&page.presented, 3),
         Some(Rect { y: 100 - TOP, ..bounds }),
-        "every written pixel lies inside the bounds, which it fills, 20 lines up on the canvas"
+        "every written pixel lies inside the bounds, which it fills, at the same place on the canvas"
     );
 }
 
@@ -479,7 +489,7 @@ fn set_objects_refuses_what_the_record_does_not_allow() {
     assert_eq!(other(&|object| object.layer = 0), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.layer = 4), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.width = 0), Err(Error::Object(1)));
-    // RAS-4: 1 to 480 dots across and 1 to 500 lines down, the raster's own size.
+    // RAS-4: 1 to 960 dots across and 1 to 540 lines down, the raster's own size.
     assert_eq!(other(&|object| object.width = RASTER_WIDTH as u16 + 1), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.height = RASTER_HEIGHT as u16 + 1), Err(Error::Object(1)));
     assert_eq!(other(&|object| object.width = RASTER_WIDTH as u16), Ok(()));
@@ -566,19 +576,18 @@ fn a_moving_object_does_not_draw_the_stream_again() {
 
 #[test]
 fn bounds_are_the_objects_rectangle_cut_to_the_raster() {
-    // ANIM-13, RAS-4: cut to the raster of 480 by 500, so a rectangle keeps the lines of row 24
-    // it reaches, where nothing is drawn.
+    // ANIM-13, RAS-4: cut to the raster of 960 by 540.
     let mut page = Page::new(&small_macro());
-    page.terminal.set_objects(&[macro_object(1, 0x20, -28, 420)]).unwrap();
-    assert_eq!(page.terminal.bounds(1), Some(Rect { x: 0, y: 420, width: 100, height: 80 }));
-    assert_eq!(page.terminal.objects_at(10, 499), vec![1], "a dot of row 24 picks an object reaching it");
+    page.terminal.set_objects(&[macro_object(1, 0x20, -28, 460)]).unwrap();
+    assert_eq!(page.terminal.bounds(1), Some(Rect { x: 0, y: 460, width: 100, height: 80 }));
+    assert_eq!(page.terminal.objects_at(10, 539), vec![1], "the raster's last line picks an object reaching it");
     page.compose();
     let drawn = extent(&page.presented, 3).unwrap();
     assert_eq!(drawn.bottom(), HEIGHT, "drawn to the canvas's last row and no further");
     assert_eq!(page.terminal.bounds(9), None, "no such object");
-    assert!(page.terminal.set_animation(1, Animation { position: Some((0, 500)), ..Animation::default() }));
+    assert!(page.terminal.set_animation(1, Animation { position: Some((0, 540)), ..Animation::default() }));
     assert_eq!(page.terminal.bounds(1), None, "wholly below the raster");
-    assert!(page.terminal.set_animation(1, Animation { position: Some((480, 0)), ..Animation::default() }));
+    assert!(page.terminal.set_animation(1, Animation { position: Some((960, 0)), ..Animation::default() }));
     assert_eq!(page.terminal.bounds(1), None, "wholly outside the raster");
     assert!(page.terminal.set_animation(1, Animation { position: Some((i16::MIN, i16::MAX)), ..Animation::default() }));
     assert_eq!(page.terminal.bounds(1), None);
@@ -729,15 +738,16 @@ fn composing_by_damage_equals_composing_whole_for_random_changes() {
 #[test]
 fn compose_refuses_canvases_of_different_sizes() {
     let mut terminal = Terminal::new(4);
-    let background = Canvas::new(WIDTH, HEIGHT).unwrap();
-    let mut presented = Canvas::new(320, 240).unwrap();
+    let background = Canvas::new(WIDTH, HEIGHT, view_for(WIDTH, HEIGHT)).unwrap();
+    let mut presented = Canvas::new(320, 240, view_for(320, 240)).unwrap();
     assert_eq!(terminal.compose(&background, &mut presented), Err(Error::CanvasSize));
 }
 
-// ----- ANIM-11 and RAS-3 on every canvas (DEC-6853, DEC-6857) ------------------------------------
+// ----- ANIM-11 and RAS-3 on every canvas (DEC-7716 items 1 and 3) -------------------------------
 
-/// The canvases an object is checked on: the receiver's 480 by 460, `naplps-render --double`'s
-/// 960 by 920, and PP3's 640 by 480, which show the same display area scaled (RAS-3).
+/// The canvases an object is checked on: the receiver's 960 by 540, `naplps-render --double`'s
+/// 1,920 by 1,080, and PP3's 640 by 480 in PP3's view, which shows the raster scaled below 210
+/// lines' height of the unit screen above it (RAS-3, DEC-7716 item 3).
 const CANVASES: [(u32, u32); 3] = [(WIDTH, HEIGHT), (2 * WIDTH, 2 * HEIGHT), (640, 480)];
 
 /// Every pixel of `canvas` equal to `entry`.
@@ -768,13 +778,13 @@ fn object_at(number: u16, code: u8, rect: Rect, origin: (i16, i16)) -> Object {
     object
 }
 
-/// The teletext cells of row `row`, columns `column` onwards for `columns`, in raster dots: 12
-/// dots by 20 lines a cell (DEC-6857 item 3).
+/// The text cells of row `row`, columns `column` onwards for `columns`, in raster dots: 12
+/// dots by 20 lines a cell (DEC-7716 item 4).
 fn cells(row: u32, column: u32, columns: u32) -> Rect {
-    Rect { x: 12 * column, y: 20 * row, width: 12 * columns, height: 20 }
+    Rect { x: CELL_WIDTH * column, y: CELL_HEIGHT * row, width: CELL_WIDTH * columns, height: CELL_HEIGHT }
 }
 
-/// `rect` of raster dots on the receiver's canvas: moved up 20 lines and cut (RAS-3).
+/// `rect` of raster dots on the receiver's canvas, which is the raster: cut to it (RAS-3).
 fn on_receiver(rect: Rect) -> Option<Rect> {
     Rect::cut(
         i64::from(rect.x),
@@ -790,16 +800,17 @@ fn on_receiver(rect: Rect) -> Option<Rect> {
 fn an_object_is_clipped_to_its_rectangle_on_every_canvas() {
     // ANIM-11, RAS-3: a macro drawing far more than its object is cut to the object's rectangle
     // of dots as it lies on the canvas. The rectangle is the cells of row 7, columns 12 to 15:
-    // on the receiver's canvas exactly those dots 20 lines up; on twice it, each dot its 2 by 2
-    // pixels (RAS-3); on 640 by 480, scaled.
+    // on the receiver's canvas exactly those dots; on twice it, each dot its 2 by 2 pixels
+    // (RAS-3); on 640 by 480 in PP3's view, scaled by 2/3 across and 480/750 down below the
+    // view's 210 lines above the raster (DEC-7716 item 3).
     let dots = cells(7, 12, 4);
     let expected = [
-        Rect { x: 144, y: 120, width: 48, height: 20 },
-        Rect { x: 288, y: 240, width: 96, height: 40 },
-        Rect { x: 192, y: 125, width: 64, height: 21 },
+        Rect { x: 144, y: 140, width: 48, height: 20 },
+        Rect { x: 288, y: 280, width: 96, height: 40 },
+        Rect { x: 96, y: 224, width: 32, height: 13 },
     ];
     for ((width, height), expected) in CANVASES.into_iter().zip(expected) {
-        assert_eq!(dots.on_canvas(width, height), Some(expected), "{width} by {height}");
+        assert_eq!(dots.on_canvas(width, height, view_for(width, height)), Some(expected), "{width} by {height}");
         let mut page = Page::sized(&define(0x20, &rectangle(3, 0, 0, 255, 199)), width, height);
         page.terminal.set_objects(&[object_at(1, 0x20, dots, (144, 140))]).unwrap();
         page.compose();
@@ -810,8 +821,8 @@ fn an_object_is_clipped_to_its_rectangle_on_every_canvas() {
 
 #[test]
 fn an_object_at_two_positions_is_moved_by_the_same_dots_and_twice_on_the_double_canvas() {
-    // RAS-4's verification: the same pixels moved by the same dots on 480 by 460, by twice that
-    // on 960 by 920.
+    // RAS-4's verification: the same pixels moved by the same dots on 960 by 540, by twice that
+    // on 1,920 by 1,080.
     for (scale, (width, height)) in [(1, CANVASES[0]), (2, CANVASES[1])] {
         let mut page = Page::sized(&small_macro(), width, height);
         page.terminal.set_objects(&[macro_object(1, 0x20, 100, 50)]).unwrap();
@@ -826,10 +837,10 @@ fn an_object_at_two_positions_is_moved_by_the_same_dots_and_twice_on_the_double_
 
 #[test]
 fn a_hidden_region_of_the_whole_raster_covers_the_whole_canvas() {
-    // RAS-4's verification: a region of (0, 0, 480, 500) hidden covers every pixel of the
+    // RAS-4's verification: a region of (0, 0, 960, 540) hidden covers every pixel of the
     // receiver's canvas, and of every whole multiple of it, its last column and line included
-    // (TODO-6873); shown, its bounds are the whole raster and dot (0, 0), on row 0, picks it. A
-    // hidden object has no bounds (ANIM-13), so the bounds are read shown.
+    // (TODO-6873); shown, its bounds are the whole raster and dot (0, 0) picks it. A hidden
+    // object has no bounds (ANIM-13), so the bounds are read shown.
     let mut whole = region(1, 0, 0, RASTER_WIDTH as u16, RASTER_HEIGHT as u16, 9);
     whole.shown = false;
     for scale in 2..=3 {
@@ -846,22 +857,23 @@ fn a_hidden_region_of_the_whole_raster_covers_the_whole_canvas() {
     assert!(page.terminal.set_animation(1, Animation { shown: Some(true), ..Animation::default() }));
     assert_eq!(page.terminal.bounds(1), Some(Rect { x: 0, y: 0, width: RASTER_WIDTH, height: RASTER_HEIGHT }));
     assert_eq!(page.terminal.objects_at(0, 0), vec![1]);
-    assert_eq!(page.terminal.objects_at(479, 499), vec![1]);
-    assert_eq!(page.terminal.objects_at(480, 0), Vec::<u16>::new());
+    assert_eq!(page.terminal.objects_at(RASTER_WIDTH - 1, RASTER_HEIGHT - 1), vec![1]);
+    assert_eq!(page.terminal.objects_at(RASTER_WIDTH, 0), Vec::<u16>::new());
 }
 
 #[test]
-fn an_object_wholly_on_row_0_or_24_is_never_drawn() {
-    // RAS-3, RAS-4: rows 0 and 24 are the teletext page's; no canvas shows them.
-    for row in [0, 24] {
-        for (width, height) in CANVASES {
-            assert_eq!(cells(row, 0, 40).on_canvas(width, height), None, "{width} by {height}, row {row}");
-            let mut page = Page::sized(&define(0x20, &rectangle(3, 0, 0, 255, 199)), width, height);
-            page.terminal.set_objects(&[object_at(1, 0x20, cells(row, 0, 40), (0, 0))]).unwrap();
-            page.compose();
-            assert_eq!(count(&page.presented, 3), 0, "{width} by {height}, row {row}");
-            assert_eq!(page.terminal.bounds(1), Some(cells(row, 0, 40)), "its bounds are kept");
-        }
+fn an_object_wholly_below_the_raster_is_never_drawn() {
+    // RAS-3, RAS-4: the row of cells after the raster's last, row 27, is on no canvas, and an
+    // object there has no bounds, being cut to the raster (DEC-7716 items 1 and 4).
+    let row = TEXT_ROWS;
+    for (width, height) in CANVASES {
+        let below = cells(row, 0, TEXT_COLUMNS);
+        assert_eq!(below.on_canvas(width, height, view_for(width, height)), None, "{width} by {height}");
+        let mut page = Page::sized(&define(0x20, &rectangle(3, 0, 0, 255, 199)), width, height);
+        page.terminal.set_objects(&[object_at(1, 0x20, below, (0, 0))]).unwrap();
+        page.compose();
+        assert_eq!(count(&page.presented, 3), 0, "{width} by {height}");
+        assert_eq!(page.terminal.bounds(1), None, "wholly outside the raster");
     }
 }
 
@@ -875,7 +887,7 @@ fn an_object_draws_on_every_canvas_whatever_its_macro_draws_inside_its_rectangle
     // are cut, and are never more than one pixel out (TODO-6826).
     let body = rectangle(3, 64, 40, 31, 23);
     let fill = define(0x20, &body);
-    // What the macro draws on the receiver's canvas, in raster dots: its pixels 20 lines down.
+    // What the macro draws on the receiver's canvas, in raster dots: its pixels.
     let drawn = extent(&Page::new(&body).background, 3).expect("the macro draws");
     let drawn = Rect { y: drawn.y + TOP, ..drawn };
     let origin = (drawn.x as i16, drawn.y as i16);
@@ -898,7 +910,7 @@ fn an_object_draws_on_every_canvas_whatever_its_macro_draws_inside_its_rectangle
                 pixels_of(&page.presented, 3)
             };
             let object = object_pixels(rect);
-            let on_canvas = rect.on_canvas(width, height).unwrap();
+            let on_canvas = rect.on_canvas(width, height, view_for(width, height)).unwrap();
             let inside = |pixels: &[(u32, u32)]| -> Vec<(u32, u32)> {
                 pixels.iter().copied().filter(|&(x, y)| on_canvas.contains(x, y)).collect()
             };
@@ -915,11 +927,11 @@ fn an_object_draws_on_every_canvas_whatever_its_macro_draws_inside_its_rectangle
             let all = pixels_in(on_canvas);
             assert!(object.iter().all(|pixel| all.contains(pixel)), "{width} by {height} at ({x}, {y}): inside it");
             let undrawn: Vec<(u32, u32)> = all.iter().copied().filter(|pixel| !object.contains(pixel)).collect();
-            if (width, height) == (WIDTH, HEIGHT) || dot_scale(width, height) > 1 {
+            if (width, height) == (WIDTH, HEIGHT) || dot_scale(width, height, view_for(width, height)) > 1 {
                 assert_eq!(undrawn, [], "{width} by {height} at ({x}, {y}): the whole rectangle");
             }
             for &(column, row) in &undrawn {
-                let (across, down) = raster_dot(column, row, width, height);
+                let (across, down) = raster_dot(column, row, width, height, view_for(width, height));
                 assert!(
                     across == x || down == y,
                     "{width} by {height} at ({x}, {y}): ({column}, {row}) undrawn, of dot ({across}, {down})"
@@ -942,7 +954,7 @@ fn an_object_draws_on_every_canvas_whatever_its_macro_draws_inside_its_rectangle
                 assert_eq!(object, inside(&as_stream), "{width} by {height}: unmoved, as the stream draws it");
             }
             if (width, height) == (WIDTH, HEIGHT) {
-                assert_eq!(Some(on_canvas), on_receiver(rect), "the receiver's canvas: the dots 20 lines up");
+                assert_eq!(Some(on_canvas), on_receiver(rect), "the receiver's canvas: the dots themselves");
                 assert_eq!(
                     object,
                     unclipped
@@ -973,9 +985,9 @@ fn a_pointer_picks_an_object_exactly_where_it_is_drawn() {
         for y in 0..height {
             for x in 0..width {
                 let drawn = page.presented.pixel(x, y) == Some(3);
-                let picked = page.terminal.objects_on_canvas(x, y, width, height) == [1];
+                let picked = page.terminal.objects_on_canvas(x, y, width, height, view_for(width, height)) == [1];
                 assert_eq!(picked, drawn, "{width} by {height}: ({x}, {y})");
-                let (across, down) = raster_dot(x, y, width, height);
+                let (across, down) = raster_dot(x, y, width, height, view_for(width, height));
                 assert_eq!(
                     page.terminal.objects_at(across, down) == [1],
                     drawn,
@@ -984,7 +996,7 @@ fn a_pointer_picks_an_object_exactly_where_it_is_drawn() {
                 if (width, height) == (WIDTH, HEIGHT) {
                     assert_eq!(
                         page.terminal.objects_at(x, y + TOP),
-                        page.terminal.objects_on_canvas(x, y, width, height)
+                        page.terminal.objects_on_canvas(x, y, width, height, view_for(width, height))
                     );
                 }
             }
@@ -997,25 +1009,30 @@ fn raster_rectangles_share_out_every_canvas_and_are_the_dots_on_the_receivers() 
     // RAS-3: adjacent rectangles of dots share no canvas pixel and leave none out: every canvas
     // column whose centre is on the raster and every canvas row belongs to exactly one of them
     // (TODO-6826), on a whole multiple of the receiver's canvas every column, the last
-    // included (TODO-6873); and on the receiver's canvas every pixel is its dot 20
-    // lines down and every rectangle its dots 20 lines up. A rectangle narrower than a canvas
-    // pixel may hold no canvas pixel's centre and so have none.
+    // included (TODO-6873), and on a canvas in PP3's view every row whose centre is on the
+    // raster; and on the receiver's canvas every pixel is its dot and every rectangle its dots.
+    // A rectangle narrower than a canvas pixel may hold no canvas pixel's centre and so have
+    // none.
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
-            assert_eq!(raster_dot(x, y, WIDTH, HEIGHT), (x, y + TOP));
+            assert_eq!(raster_dot(x, y, WIDTH, HEIGHT, view_for(WIDTH, HEIGHT)), (x, y + TOP));
         }
     }
     for y in 0..2 * HEIGHT {
         for x in 0..2 * WIDTH {
-            assert_eq!(raster_dot(x, y, 2 * WIDTH, 2 * HEIGHT), (x / 2, TOP + y / 2), "({x}, {y})");
+            assert_eq!(
+                raster_dot(x, y, 2 * WIDTH, 2 * HEIGHT, view_for(2 * WIDTH, 2 * HEIGHT)),
+                (x / 2, TOP + y / 2),
+                "({x}, {y})"
+            );
         }
     }
     for (width, height) in
         [CANVASES[0], CANVASES[1], CANVASES[2], (3 * WIDTH, 3 * HEIGHT), (320, 240), (800, 600), (1280, 960)]
     {
-        if dot_scale(width, height) > 1 {
+        if dot_scale(width, height, view_for(width, height)) > 1 {
             assert!(
-                (0..width).all(|x| raster_dot(x, 0, width, height).0 < RASTER_WIDTH),
+                (0..width).all(|x| raster_dot(x, 0, width, height, view_for(width, height)).0 < RASTER_WIDTH),
                 "{width}: every column a dot"
             );
         }
@@ -1031,7 +1048,7 @@ fn raster_rectangles_share_out_every_canvas_and_are_the_dots_on_the_receivers() 
                         RASTER_HEIGHT,
                     )
                 })
-                .filter_map(|rect| rect.on_canvas(width, height))
+                .filter_map(|rect| rect.on_canvas(width, height, view_for(width, height)))
                 .collect();
             let mut owners = vec![0u32; width as usize];
             for rect in &columns {
@@ -1040,7 +1057,7 @@ fn raster_rectangles_share_out_every_canvas_and_are_the_dots_on_the_receivers() 
                 }
             }
             for (x, &owners) in owners.iter().enumerate() {
-                let on_raster = raster_dot(x as u32, 0, width, height).0 < RASTER_WIDTH;
+                let on_raster = raster_dot(x as u32, 0, width, height, view_for(width, height)).0 < RASTER_WIDTH;
                 assert_eq!(owners, u32::from(on_raster), "{width} by {height}, side {side}: column {x}");
             }
             let rows: Vec<Rect> = (0..RASTER_HEIGHT.div_ceil(side))
@@ -1054,7 +1071,7 @@ fn raster_rectangles_share_out_every_canvas_and_are_the_dots_on_the_receivers() 
                         RASTER_HEIGHT,
                     )
                 })
-                .filter_map(|rect| rect.on_canvas(width, height))
+                .filter_map(|rect| rect.on_canvas(width, height, view_for(width, height)))
                 .collect();
             let mut owners = vec![0u32; height as usize];
             for rect in &rows {
@@ -1062,7 +1079,10 @@ fn raster_rectangles_share_out_every_canvas_and_are_the_dots_on_the_receivers() 
                     owners[y as usize] += 1;
                 }
             }
-            assert!(owners.iter().all(|&owners| owners == 1), "{width} by {height}, side {side}: every row once");
+            for (y, &owners) in owners.iter().enumerate() {
+                let on_raster = raster_dot(0, y as u32, width, height, view_for(width, height)).1 < RASTER_HEIGHT;
+                assert_eq!(owners, u32::from(on_raster), "{width} by {height}, side {side}: row {y}");
+            }
             if (width, height) == (WIDTH, HEIGHT) {
                 for rect in columns.iter().chain(&rows) {
                     let dots = Rect { y: rect.y + TOP, ..*rect };
@@ -1091,10 +1111,10 @@ fn a_canvas_pixel_is_in_a_rectangle_exactly_when_its_centre_is() {
     ];
     for (width, height) in [CANVASES[0], CANVASES[1], CANVASES[2], (320, 240), (800, 600), (1280, 960), (7, 5)] {
         for dots in rects {
-            let on_canvas = dots.on_canvas(width, height);
+            let on_canvas = dots.on_canvas(width, height, view_for(width, height));
             for y in 0..height {
                 for x in 0..width {
-                    let (across, down) = raster_dot(x, y, width, height);
+                    let (across, down) = raster_dot(x, y, width, height, view_for(width, height));
                     assert_eq!(
                         on_canvas.is_some_and(|rect| rect.contains(x, y)),
                         dots.contains(across, down),
@@ -1107,14 +1127,17 @@ fn a_canvas_pixel_is_in_a_rectangle_exactly_when_its_centre_is() {
 }
 
 #[test]
-fn every_cell_of_rows_1_to_23_is_exactly_its_dots_on_the_receivers_canvas() {
-    // DEC-6857, RAS-3: each cell of rows 1 to 23 is on the 480 by 460 canvas exactly its 12 dots
-    // and 20 lines, 20 lines up; rows 0 and 24 are on no canvas.
-    for row in 0..25 {
-        for column in 0..40 {
-            let expected =
-                (1..=23).contains(&row).then(|| Rect { x: 12 * column, y: 20 * row - TOP, width: 12, height: 20 });
-            assert_eq!(cells(row, column, 1).on_canvas(WIDTH, HEIGHT), expected, "row {row}, column {column}");
+fn every_cell_of_the_80_by_27_grid_is_exactly_its_dots_on_the_receivers_canvas() {
+    // DEC-7716 item 4, RAS-3: each cell of rows 0 to 26 and columns 0 to 79 is on the 960 by
+    // 540 canvas exactly its 12 dots and 20 lines; the row after the last is on no canvas.
+    for row in 0..=TEXT_ROWS {
+        for column in 0..TEXT_COLUMNS {
+            let expected = (row < TEXT_ROWS).then(|| cells(row, column, 1));
+            assert_eq!(
+                cells(row, column, 1).on_canvas(WIDTH, HEIGHT, view_for(WIDTH, HEIGHT)),
+                expected,
+                "row {row}, column {column}"
+            );
         }
     }
 }
@@ -1143,7 +1166,7 @@ fn a_row_of_objects_never_paints_the_first_line_of_the_row_below() {
             .collect();
         page.terminal.set_objects(&objects).unwrap();
         page.compose();
-        let on_canvas = |dots: Rect| dots.on_canvas(width, height).unwrap();
+        let on_canvas = |dots: Rect| dots.on_canvas(width, height, view_for(width, height)).unwrap();
         let mut expected: Vec<(u32, u32)> =
             buttons.iter().flat_map(|&(column, columns)| pixels_in(on_canvas(cells(5, column, columns)))).collect();
         expected.sort_by_key(|&(x, y)| (y, x));

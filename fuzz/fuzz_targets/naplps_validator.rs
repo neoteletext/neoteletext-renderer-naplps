@@ -7,8 +7,8 @@
 //! held after every piece and at the end (`held_bytes`, TODO-6854), once each is counted
 //! without the font and the sets it was given and the validator without its surface, and never
 //! more than `MAX_HELD_BYTES`. The terminal
-//! draws as the receiver does: on the receiver's canvas, the display area of 480 by 460
-//! (REQ-5819, DEC-6857), and on PP3's 640 by 480, with the repository's stroke font and all 55 provided character
+//! draws as the receiver does: on the receiver's canvas of 960 by 540 in NeoTeletext's view
+//! (DEC-7716 items 1 and 3), and on PP3's 640 by 480 in PP3's view, with the repository's stroke font and all 55 provided character
 //! sets, the plain Arabic-script ones with joining data (PAR-14). The validator is made for the
 //! terminal's canvas and given the stroke font and the joined sets, since a drawing's pixel
 //! work depends on them (TODO-6844); it holds no other set, so that what the server's check
@@ -24,11 +24,14 @@
 use std::sync::{Arc, OnceLock};
 
 use naplps::limits::{MAX_HELD_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, WORK_CAP, WORK_PER_BYTE};
-use naplps::{BitmapSet, Canvas, JoinForm, JoiningType, StrokeFont, TELETEXT_SET_COUNT, Terminal, Validator};
+use naplps::{
+    BitmapSet, Canvas, JoinForm, JoiningType, StrokeFont, TELETEXT_SET_COUNT, Terminal, UnitScreenView, Validator,
+};
 
-/// The canvases each stream is drawn on: the receiver's, and PP3's 640 by 480, a canvas of
-/// another size showing the same display area (RAS-3).
-const CANVASES: [(u32, u32); 2] = [(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT), (640, 480)];
+/// The canvases each stream is drawn on: the receiver's, and PP3's 640 by 480 in PP3's view
+/// (RAS-3, DEC-7716 item 3).
+const CANVASES: [(u32, u32, UnitScreenView); 2] =
+    [(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT), (640, 480, UnitScreenView::PP3)];
 /// The colour map's bits: 16 entries, as the sample pages use and the validator keeps.
 const PALETTE_BITS: u32 = 4;
 /// The bytes of one piece length in the target's input.
@@ -146,10 +149,10 @@ pub fn naplps_validator_in_pieces(stream: &[u8], lengths: &[usize]) {
     if !rest.is_empty() {
         pieces.push(rest);
     }
-    for (width, height) in CANVASES {
-        let Ok(mut canvas) = Canvas::new(width, height) else { return };
+    for (width, height, view) in CANVASES {
+        let Ok(mut canvas) = Canvas::new(width, height, view) else { return };
         let mut terminal = receiver();
-        let Ok(mut validator) = Validator::with_canvas(width, height) else { return };
+        let Ok(mut validator) = Validator::with_canvas(width, height, view) else { return };
         if let Some(font) = stroke_font() {
             validator.set_font(font);
         }

@@ -8,7 +8,7 @@
 )]
 
 use naplps::limits::MAX_ALL_MACRO_BYTES;
-use naplps::{Canvas, Refusal, Terminal};
+use naplps::{Canvas, Refusal, Terminal, UnitScreenView};
 
 const ESC: u8 = 0x1B;
 const SO: u8 = 0x0E;
@@ -25,7 +25,7 @@ const SELECT_COLOUR: u8 = 0x3E;
 const RECT_FILLED: u8 = 0x31;
 /// POINT SET, absolute (section 5.3.3.1).
 const POINT_SET: u8 = 0x24;
-/// The display area's canvas (DEC-6857).
+/// A canvas of the former display area's size in PP3's view, as these tests were written for.
 const WIDTH: u32 = 480;
 /// See [`WIDTH`].
 const HEIGHT: u32 = 460;
@@ -62,7 +62,7 @@ fn a_macro_of_5000_bytes_is_defined_whole_and_runs() {
     stream.extend(define(0x21, &body));
     stream.extend([SS2, 0x21]);
     let mut terminal = Terminal::new(4);
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let _ = terminal.feed(&mut canvas, &stream);
     let _ = terminal.finish(&mut canvas);
     assert_eq!(terminal.diagnostics().refused(), 0);
@@ -77,7 +77,7 @@ fn the_byte_past_what_all_macros_may_hold_is_still_refused() {
     let fits = define(0x22, &vec![NUL; MAX_ALL_MACRO_BYTES - 60_000]);
     let over = define(0x22, &vec![NUL; MAX_ALL_MACRO_BYTES - 60_000 + 1]);
     let mut terminal = Terminal::new(4);
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let _ = terminal.feed(&mut canvas, &[first.as_slice(), &fits].concat());
     assert_eq!(&terminal.defined_macros()[1..3], [true, true]);
     assert_eq!(terminal.diagnostics().refused(), 0);

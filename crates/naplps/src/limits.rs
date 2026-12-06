@@ -50,40 +50,41 @@ pub const MAX_JOINING_HELD: usize = 31;
 /// a crate that had no bound.
 /// REQ-7743 item 2: a file the viewer loads, 29 times the one font.
 pub const MAX_STROKE_FONT_BYTES: usize = 262_144;
-/// The width of NeoTeletext's teletext raster, every coordinate NeoTeletext defines on a NAPLPS
-/// page being one of its dots (DEC-6853 item 1, `docs/naplps-raster.md` RAS-1): 40 columns of 12
-/// dots, the engine's `PAGE_WIDTH`.
-/// REQ-7743 item 4: NeoTeletext's own NAPLPS raster (DEC-6853, RAS-1); X3.110 leaves the
-/// physical resolution to the receiver (Table D1 item 10).
-pub const RASTER_WIDTH: u32 = 480;
-/// The height of the teletext raster: 25 rows of 20 lines, the engine's `PAGE_HEIGHT` (RAS-1).
+/// The width of a NAPLPS page's raster, every coordinate NeoTeletext defines on a NAPLPS page
+/// being one of its dots: x from 0 to 959 across, origin at the top left (DEC-7715 item 1,
+/// DEC-7716 item 1). It is the page's own raster, no longer a band of the teletext raster.
+/// REQ-7743 item 4: NeoTeletext's own NAPLPS raster (DEC-7715); X3.110 leaves the physical
+/// resolution to the receiver (Table D1 item 10).
+pub const RASTER_WIDTH: u32 = 960;
+/// The height of a NAPLPS page's raster: y from 0 to 539 down, a 16:9 shape with
+/// [`RASTER_WIDTH`] (DEC-7715 item 1). The unit screen's visible height on it is
+/// `RASTER_HEIGHT / RASTER_WIDTH`, 9/16 ([`crate::UnitScreenView::NEOTELETEXT`], DEC-7716 items 2
+/// and 3).
 /// REQ-7743 item 4, as [`RASTER_WIDTH`].
-pub const RASTER_HEIGHT: u32 = 500;
-/// The lines of one teletext row on the raster: the Noto cell's height (DEC-6857 item 3).
-/// REQ-7743 item 4, as [`RASTER_WIDTH`].
-pub const RASTER_ROW_LINES: u32 = 20;
-/// The raster line a NAPLPS display area starts on: the top of teletext row 1 (DEC-6857 item 1,
-/// REQ-5819 version 2). Rows 0 and 24 are the teletext page's own, wholly outside the picture.
-/// REQ-7743 item 4, as [`RASTER_WIDTH`].
-pub const DISPLAY_FIRST_LINE: u32 = 20;
-/// The raster lines a NAPLPS display area takes, lines 20 to 479: teletext rows 1 to 23
-/// (DEC-6857 item 1). Every formula of the mapping is written in this and
-/// [`DISPLAY_FIRST_LINE`], so that a change of the display area is a change of these two alone.
-/// REQ-7743 item 4, as [`RASTER_WIDTH`].
-pub const DISPLAY_LINES: u32 = 460;
-const _: () = assert!(DISPLAY_FIRST_LINE + DISPLAY_LINES <= RASTER_HEIGHT);
-const _: () =
-    assert!(DISPLAY_FIRST_LINE.is_multiple_of(RASTER_ROW_LINES) && DISPLAY_LINES.is_multiple_of(RASTER_ROW_LINES));
-const _: () = assert!(RASTER_HEIGHT.is_multiple_of(RASTER_ROW_LINES));
-/// The width of the canvas a receiver draws a NAPLPS picture on: the display area's
-/// [`RASTER_WIDTH`] (REQ-5819, DEC-6857, RAS-1). A [`crate::Validator`] counts drawing work on a
-/// canvas of this size, so that it stops where the receiver's terminal stops (PAR-15).
+pub const RASTER_HEIGHT: u32 = 540;
+/// The dots across one text cell: one Noto Teletext glyph, teletext's own cell (DEC-7715 item 3,
+/// DEC-7716 item 4).
+/// REQ-7743 item 4: the engine's teletext cell, the same glyphs.
+pub const CELL_WIDTH: u32 = 12;
+/// The lines of one text cell (DEC-7716 item 4).
+/// REQ-7743 item 4, as [`CELL_WIDTH`].
+pub const CELL_HEIGHT: u32 = 20;
+/// The columns of text cells across the raster: 80 (DEC-7716 item 4).
+/// REQ-7743 item 4, derived from the raster and the cell.
+pub const TEXT_COLUMNS: u32 = RASTER_WIDTH / CELL_WIDTH;
+/// The rows of text cells down the raster, rows 0 to 26 (DEC-7716 item 4).
+/// REQ-7743 item 4, derived from the raster and the cell.
+pub const TEXT_ROWS: u32 = RASTER_HEIGHT / CELL_HEIGHT;
+const _: () = assert!(RASTER_WIDTH.is_multiple_of(CELL_WIDTH) && RASTER_HEIGHT.is_multiple_of(CELL_HEIGHT));
+const _: () = assert!(TEXT_COLUMNS == 80 && TEXT_ROWS == 27);
+/// The width of the canvas a receiver draws a NAPLPS picture on: the raster's (DEC-7716 item 7).
+/// A [`crate::Validator`] counts drawing work on a canvas of this size, so that it stops where
+/// the receiver's terminal stops (PAR-15).
 /// REQ-7743 item 4, derived from the raster.
 pub const RECEIVER_CANVAS_WIDTH: u32 = RASTER_WIDTH;
-/// The height of the receiver's canvas: the display area's [`DISPLAY_LINES`], placed at raster
-/// line [`DISPLAY_FIRST_LINE`].
+/// The height of the receiver's canvas: the raster's, the whole page (DEC-7716 item 7).
 /// REQ-7743 item 4, derived from the raster.
-pub const RECEIVER_CANVAS_HEIGHT: u32 = DISPLAY_LINES;
+pub const RECEIVER_CANVAS_HEIGHT: u32 = RASTER_HEIGHT;
 /// The pixels of [`RECEIVER_CANVAS_WIDTH`] by [`RECEIVER_CANVAS_HEIGHT`]: one whole-screen
 /// fill's work on the receiver's canvas.
 /// Not a bound: the unit the work figures are stated in.
@@ -99,7 +100,10 @@ pub const RECEIVER_CANVAS_PIXELS: u64 = RECEIVER_CANVAS_WIDTH as u64 * RECEIVER_
 /// REQ-7743 item 2: the processor time a stream may ask for, linear in its bytes.
 pub const WORK_PER_BYTE: u64 = 16;
 /// Work units a stream may save up, and its allowance at the start (TODO-6844, DEC-6851): 128
-/// whole-screen fills of the receiver's canvas of 480 by 460, 28,262,400 units. Measured again
+/// whole-screen fills of the receiver's canvas, 66,355,200 units on 960 by 540 (DEC-7716 item 7
+/// keeps the formula; it was 28,262,400 on the former 480 by 460). The figures below were
+/// measured on the former canvas of 480 by 460 and are not yet measured again on 960 by 540 with
+/// the converted corpus (TODO-7718 step 8). Measured
 /// on that canvas on 19 November 2026 (DEC-6857; the ignored test
 /// `the_corpus_draws_within_the_work_allowance` of `tests/work.rs`, release build) over the same
 /// 680 pages: the NAPLPS corpus of `~/devel/teletext-reference/NAPLPS` (484 files), the
@@ -111,7 +115,7 @@ pub const WORK_PER_BYTE: u64 = 16;
 /// 16,777,216 units more; the costliest the tests know, whole-screen fills and a macro of them
 /// called again and again, stop at this allowance after 345 milliseconds in a release build on
 /// `x86_64` Linux (`tests/work.rs`), where they drew for about five minutes and twenty minutes
-/// before. A whole multiple of the receiver's canvas, such as the 960 by 920 `naplps-render
+/// before. A whole multiple of the receiver's canvas, such as the 1,920 by 1,080 `naplps-render
 /// --double` draws on, is drawn on the receiver's dots and spends exactly what the receiver's
 /// canvas spends ([`crate::dot_scale`]); a canvas of another size larger than the receiver's
 /// spends more for the same figures and reaches the allowance sooner.
@@ -122,8 +126,9 @@ pub const WORK_PER_BYTE: u64 = 16;
 pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// Work units one [`crate::Terminal::compose`] may spend drawing its objects' macros and
 /// covers, all together (TODO-6844, DEC-6851): 16 whole-screen fills of the receiver's
-/// canvas, 3,532,800 units; 64 objects that each fill the screen 512 times compose in about 51
-/// milliseconds in a release build on 480 by 460 (`tests/work.rs`, 19 November 2026). A whole
+/// canvas, 8,294,400 units on 960 by 540 (DEC-7716 item 7 keeps the formula; 3,532,800 on the
+/// former 480 by 460, where it was measured): 64 objects that each fill the screen 512 times
+/// compose in about 51 milliseconds in a release build on 480 by 460 (`tests/work.rs`, 19 November 2026). A whole
 /// repaint of the picture is one screen; this leaves each of 64 objects a quarter
 /// of a screen besides, while 64 objects whose macros each fill the screen many times over can
 /// no longer make one composing take seconds.
@@ -322,5 +327,5 @@ pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
 
 const _: () = assert!(MAX_BITMAP_WIDTH as u32 == u16::BITS);
 const _: () = assert!(MAX_FRAME_NUMBER as usize + 1 == MAX_OBJECT_FRAMES);
-const _: () = assert!(RECEIVER_CANVAS_PIXELS == 220_800);
+const _: () = assert!(RECEIVER_CANVAS_PIXELS == 518_400);
 const _: () = assert!(size_of::<crate::Validator>() >= size_of::<crate::Terminal>());

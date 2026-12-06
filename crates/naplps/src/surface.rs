@@ -6,25 +6,98 @@ use alloc::vec::Vec;
 
 use crate::Error;
 use crate::fixed::{Point, scale};
-use crate::limits::{DISPLAY_FIRST_LINE, DISPLAY_LINES, MAX_CANVAS_SIDE, RASTER_WIDTH};
+use crate::limits::{MAX_CANVAS_SIDE, RASTER_HEIGHT, RASTER_WIDTH};
 
-/// Sub-pixel steps per pixel used for fills and arcs.
+/// Sub-pixels per pixel used for fills and arcs.
 pub(crate) const SUBPIXELS: i64 = 256;
 
-/// The share of the unit screen's height a display shows: 25/32 = 0.78125, the 256 x 200
-/// display of ANSI X3.110-1983 Table D1, and what PP3 shows (its 5/128 text rows are exactly 24
-/// of its 480 lines: 480 x 32/25 x 5/128 = 24).
-pub const DISPLAY_HEIGHT_NUMERATOR: i64 = 25;
-/// See [`DISPLAY_HEIGHT_NUMERATOR`].
-pub const DISPLAY_HEIGHT_DENOMINATOR: i64 = 32;
+/// How much of the unit screen's height a canvas shows (DEC-7716 item 3): the unit screen's
+/// width always spans the canvas's width, and this fraction of its height, from the foot up,
+/// spans the canvas's height. Every canvas and validator is made with one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct UnitScreenView {
+    /// The fraction's numerator, in lowest terms.
+    numerator: i64,
+    /// The fraction's denominator, in lowest terms.
+    denominator: i64,
+    /// The raster lines the view spans at the raster's dot pitch: [`RASTER_WIDTH`] times the
+    /// fraction, a whole number for each view (asserted below).
+    lines: i64,
+}
+
+/// NeoTeletext's view in lowest terms: 540/960 = 9/16 (asserted below against the raster).
+const NEOTELETEXT_NUMERATOR: i64 = 9;
+/// See [`NEOTELETEXT_NUMERATOR`].
+const NEOTELETEXT_DENOMINATOR: i64 = 16;
+/// PP3's view: 25/32 (DEC-5766).
+const PP3_NUMERATOR: i64 = 25;
+/// See [`PP3_NUMERATOR`].
+const PP3_DENOMINATOR: i64 = 32;
+
+impl UnitScreenView {
+    /// NeoTeletext's own view: [`RASTER_HEIGHT`] / [`RASTER_WIDTH`] = 540/960 = 9/16 = 0.5625, so
+    /// that the unit screen's logical units are square on the 960 by 540 raster (DEC-7715 item 4,
+    /// DEC-7716 items 2 and 3). The receiver's canvas, the validator and everything NeoTeletext
+    /// draws take it.
+    pub const NEOTELETEXT: Self = Self {
+        numerator: NEOTELETEXT_NUMERATOR,
+        denominator: NEOTELETEXT_DENOMINATOR,
+        lines: RASTER_WIDTH as i64 * NEOTELETEXT_NUMERATOR / NEOTELETEXT_DENOMINATOR,
+    };
+    /// PP3's view: 25/32 = 0.78125, the 256 by 200 display of ANSI X3.110-1983 Table D1 and what
+    /// PP3 shows (its 5/128 text rows are exactly 24 of its 480 lines: 480 x 32/25 x 5/128 = 24;
+    /// DEC-5766). The oracle's comparisons against PP3 at 640 by 480, `naplps-render --width
+    /// --height` and the sample pages' design checks take it (DEC-7716 item 3).
+    pub const PP3: Self = Self {
+        numerator: PP3_NUMERATOR,
+        denominator: PP3_DENOMINATOR,
+        lines: RASTER_WIDTH as i64 * PP3_NUMERATOR / PP3_DENOMINATOR,
+    };
+
+    /// The share of the unit screen's height shown, as (numerator, denominator) in lowest terms.
+    #[must_use]
+    pub const fn height(self) -> (i64, i64) {
+        (self.numerator, self.denominator)
+    }
+
+    /// The unit-screen height at the top of the display: the terminal's display top, from which
+    /// the home position, the text area and the rows of a reset are reckoned.
+    pub(crate) fn top(self) -> crate::fixed::Unit {
+        crate::fixed::fraction(self.numerator, self.denominator)
+    }
+
+    /// The raster lines a canvas with this view spans from top to foot, at the raster's own dot
+    /// pitch ([`RASTER_WIDTH`] dots to the unit screen's width): [`RASTER_HEIGHT`], 540, for
+    /// [`Self::NEOTELETEXT`]; 750 for [`Self::PP3`], the raster being its lowest 540.
+    #[must_use]
+    pub const fn lines(self) -> i64 {
+        self.lines
+    }
+
+    /// The raster line at the top of a canvas with this view: 0 for [`Self::NEOTELETEXT`], whose
+    /// canvas is the raster; −210 for [`Self::PP3`], whose canvas shows 210 lines' height of the
+    /// unit screen above the raster.
+    #[must_use]
+    pub const fn top_line(self) -> i64 {
+        (RASTER_HEIGHT as i64).saturating_sub(self.lines)
+    }
+}
+
+// NeoTeletext's view is the raster's own shape, so its lines are the raster's height; PP3's
+// 25/32 of 960 is a whole number of lines, so neither view's lines are rounded.
+const _: () = assert!(NEOTELETEXT_NUMERATOR * RASTER_WIDTH as i64 == NEOTELETEXT_DENOMINATOR * RASTER_HEIGHT as i64);
+const _: () = assert!(UnitScreenView::NEOTELETEXT.lines == RASTER_HEIGHT as i64);
+const _: () = assert!((RASTER_WIDTH as i64 * PP3_NUMERATOR) % PP3_DENOMINATOR == 0 && UnitScreenView::PP3.lines == 750);
 
 /// A picture of colour-map addresses, row by row from the top left. The unit screen's width
-/// spans the canvas's width and the visible 25/32 of its height spans the canvas's height
-/// (decision D3).
+/// spans the canvas's width and the share of its height its [`UnitScreenView`] gives spans the
+/// canvas's height (decision D3, DEC-7716 item 3).
 #[derive(Clone, Debug)]
 pub struct Canvas {
     width: u32,
     height: u32,
+    /// How much of the unit screen's height the canvas shows.
+    view: UnitScreenView,
     /// Canvas pixels across and down one raster dot: [`dot_scale`] of the canvas's size.
     dot: u32,
     pixels: Vec<u8>,
@@ -37,7 +110,10 @@ pub struct Canvas {
 /// changes is not part of the picture.
 impl PartialEq for Canvas {
     fn eq(&self, other: &Self) -> bool {
-        self.width == other.width && self.height == other.height && self.pixels == other.pixels
+        self.width == other.width
+            && self.height == other.height
+            && self.view == other.view
+            && self.pixels == other.pixels
     }
 }
 
@@ -130,28 +206,26 @@ impl Rect {
 }
 
 impl Rect {
-    /// This rectangle of raster dots (DEC-6853: the 480 by 500 teletext raster, the origin at
-    /// its top left, y down) on a canvas of `width` by `height` showing the NAPLPS display area,
-    /// raster lines [`DISPLAY_FIRST_LINE`] onwards for [`DISPLAY_LINES`] lines (DEC-6857,
-    /// `docs/naplps-raster.md` RAS-3): every canvas pixel whose [`raster_dot`] is one of its
-    /// dots, cut to the canvas; on a whole multiple k of the receiver's canvas ([`dot_scale`]),
-    /// the k by k pixels of each dot. The unit screen spans the display
-    /// area and the canvas alike, so the canvas pixels of adjacent rectangles neither overlap
-    /// nor leave a gap: an object's clip never reaches a canvas pixel that belongs to the next
-    /// row's or column's cells (TODO-6826), and every canvas pixel whose centre lies inside the
-    /// rectangle is kept, so nothing the object draws there is cut. A filled RECTANGLE covers
-    /// the pixel its far edge lies in (ANSI X3.110-1983 sections 5.3.3.4.1 and 5.3.2.2.6: the
-    /// outline's region traced by the logical pel is filled, and a drawing lights every pixel
-    /// its locus lies under), so a fill reaching the next cell's first line lights a canvas
-    /// pixel whose centre is in that cell; the clip cuts it. On the receiver's canvas of 480 by
-    /// 460 it is the rectangle moved up [`DISPLAY_FIRST_LINE`] lines and cut; `None` when no
-    /// canvas pixel's centre lies in it, as for a rectangle wholly on teletext rows 0 or 24.
+    /// This rectangle of raster dots (DEC-7716 item 1: the 960 by 540 raster, the origin at its
+    /// top left, y down) on a canvas of `width` by `height` showing `view` of the unit screen
+    /// (`docs/naplps-raster.md` RAS-3): every canvas pixel whose [`raster_dot`] is one of its
+    /// dots, cut to the canvas; on a whole multiple k of the raster ([`dot_scale`]), the k by k
+    /// pixels of each dot. The unit screen spans the raster and the canvas alike, so the canvas
+    /// pixels of adjacent rectangles neither overlap nor leave a gap: an object's clip never
+    /// reaches a canvas pixel that belongs to the next row's or column's cells (TODO-6826), and
+    /// every canvas pixel whose centre lies inside the rectangle is kept, so nothing the object
+    /// draws there is cut. A filled RECTANGLE covers the pixel its far edge lies in (ANSI
+    /// X3.110-1983 sections 5.3.3.4.1 and 5.3.2.2.6: the outline's region traced by the logical
+    /// pel is filled, and a drawing lights every pixel its locus lies under), so a fill reaching
+    /// the next cell's first line lights a canvas pixel whose centre is in that cell; the clip
+    /// cuts it. On the receiver's canvas of 960 by 540 it is the rectangle itself, cut to the
+    /// raster; `None` when no canvas pixel's centre lies in it.
     #[must_use]
-    pub fn on_canvas(&self, width: u32, height: u32) -> Option<Self> {
-        let dot = i64::from(dot_scale(width, height));
+    pub fn on_canvas(&self, width: u32, height: u32, view: UnitScreenView) -> Option<Self> {
+        let first_line = view.top_line();
+        let dot = i64::from(dot_scale(width, height, view));
         if dot > 1 {
-            // A whole multiple of the receiver's canvas: each dot is its k by k pixels.
-            let first_line = i64::from(DISPLAY_FIRST_LINE);
+            // A whole multiple of the raster: each dot is its k by k pixels.
             let (left, top) = (i64::from(self.x), i64::from(self.y).saturating_sub(first_line));
             let (right, bottom) = (i64::from(self.right()), i64::from(self.bottom()).saturating_sub(first_line));
             return Self::cut(
@@ -163,24 +237,24 @@ impl Rect {
                 height,
             );
         }
-        let (raster_width, display_lines) = (i64::from(RASTER_WIDTH), i64::from(DISPLAY_LINES));
-        let first_line = i64::from(DISPLAY_FIRST_LINE);
+        let (raster_width, view_lines) = (i64::from(RASTER_WIDTH), view.lines());
         let (canvas_width, canvas_height) = (i64::from(width), i64::from(height));
         let (left, top) = (i64::from(self.x), i64::from(self.y));
         let (right, bottom) = (i64::from(self.right()), i64::from(self.bottom()));
-        // Across: raster_dot puts column c in dot floor((2 c 480 + W) / 2 W), which is at least
-        // `edge` exactly when c >= (2 edge - 1) W / (2 480); the first column is that rounded
+        // Across: raster_dot puts column c in dot floor((2 c 960 + W) / 2 W), which is at least
+        // `edge` exactly when c >= (2 edge - 1) W / (2 960); the first column is that rounded
         // up, for the left edge and for the right one after the last.
         let twice_raster_width = raster_width.saturating_mul(2);
         let column_from = |edge: i64| {
             ceiling(edge.saturating_mul(2).saturating_sub(1).saturating_mul(canvas_width), twice_raster_width)
         };
-        // Down: raster_dot puts row r on line F + floor((2 D (r + 1) - H) / 2 H), which is at
-        // least `edge` exactly when r + 1 >= (2 (edge - F) + 1) H / 2 D.
-        let twice_display_lines = display_lines.saturating_mul(2);
+        // Down: raster_dot puts row r on line T + floor((2 L (r + 1) - H) / 2 H), T the view's
+        // top line and L its lines, which is at least `edge` exactly when
+        // r + 1 >= (2 (edge - T) + 1) H / 2 L.
+        let twice_view_lines = view_lines.saturating_mul(2);
         let row_from = |edge: i64| {
-            let below_first = edge.saturating_sub(first_line);
-            ceiling(below_first.saturating_mul(2).saturating_add(1).saturating_mul(canvas_height), twice_display_lines)
+            let below_top = edge.saturating_sub(first_line);
+            ceiling(below_top.saturating_mul(2).saturating_add(1).saturating_mul(canvas_height), twice_view_lines)
                 .saturating_sub(1)
         };
         Self::cut(column_from(left), row_from(top), column_from(right), row_from(bottom), width, height)
@@ -192,76 +266,79 @@ fn ceiling(value: i64, divisor: i64) -> i64 {
     scale(value.saturating_neg(), 1, divisor).saturating_neg()
 }
 
-/// The raster dot (DEC-6853) pixel (`x`, `y`) of a canvas of `width` by `height` belongs to,
-/// the canvas showing the NAPLPS display area (DEC-6857; `docs/naplps-raster.md` RAS-3). On a
-/// whole multiple k of the receiver's 480 by 460 ([`dot_scale`]) it is (floor(`x` / k), 20 +
-/// floor(`y` / k)), so every pixel belongs to exactly one dot: (`x`, `y` + 20) on the
-/// receiver's canvas. On any other canvas it is the dot the pixel's centre lies in, rounded
-/// half up as the drawing routines round a point to a canvas pixel.
+/// The raster dot (DEC-7716 item 1) pixel (`x`, `y`) of a canvas of `width` by `height`
+/// showing `view` of the unit screen belongs to (`docs/naplps-raster.md` RAS-3). On a whole
+/// multiple k of the raster's 960 by 540 ([`dot_scale`]) with NeoTeletext's view it is
+/// (floor(`x` / k), floor(`y` / k)), so every pixel belongs to exactly one dot: (`x`, `y`) on the
+/// receiver's canvas. On any other canvas it is the dot the pixel's centre lies in, rounded half
+/// up as the drawing routines round a point to a canvas pixel. A pixel above the raster, as the
+/// top of a canvas with PP3's view is, belongs to no dot and gives a line of `u32::MAX`.
 /// [`Rect::on_canvas`] is exactly the canvas pixels whose dot this gives lies in the rectangle,
 /// so picking at this dot ([`crate::Terminal::objects_at`]) and at the canvas pixel
 /// ([`crate::Terminal::objects_on_canvas`]) agree.
 #[must_use]
-pub fn raster_dot(x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
-    let dot = dot_scale(width, height);
+pub fn raster_dot(x: u32, y: u32, width: u32, height: u32, view: UnitScreenView) -> (u32, u32) {
+    let first_line = view.top_line();
+    let narrow = |value: i64| u32::try_from(value).unwrap_or(u32::MAX);
+    let dot = dot_scale(width, height, view);
     if dot > 1 {
-        // A whole multiple of the receiver's canvas: dot (X, Y) is the k by k pixels from
-        // (k X, k (Y - F)).
-        return (x.checked_div(dot).unwrap_or(x), y.checked_div(dot).unwrap_or(y).saturating_add(DISPLAY_FIRST_LINE));
+        // A whole multiple of the raster: dot (X, Y) is the k by k pixels from (k X, k (Y - T)).
+        let down = i64::from(y.checked_div(dot).unwrap_or(y)).saturating_add(first_line);
+        return (x.checked_div(dot).unwrap_or(x), narrow(down));
     }
-    let (raster_width, display_lines) = (i64::from(RASTER_WIDTH), i64::from(DISPLAY_LINES));
+    let (raster_width, view_lines) = (i64::from(RASTER_WIDTH), view.lines());
     let (width, height) = (i64::from(width.max(1)), i64::from(height.max(1)));
-    // Across: x 480 / W rounded half up, floor((2 x 480 + W) / 2W).
+    // Across: x 960 / W rounded half up, floor((2 x 960 + W) / 2W).
     let across = scale(
         i64::from(x).saturating_mul(2).saturating_mul(raster_width).saturating_add(width),
         1,
         width.saturating_mul(2),
     );
-    // Down: canvas row r is display line d with (H - 1 - r) / H = (D - 1 - d) / D, rounded half
-    // up, floor((2 D (r + 1) - H) / 2H), then moved down to the display area's first line.
+    // Down: canvas row r is view line d with (H - 1 - r) / H = (L - 1 - d) / L, rounded half up,
+    // floor((2 L (r + 1) - H) / 2H), then moved to the raster's lines by the view's top line.
     let down = scale(
-        i64::from(y).saturating_add(1).saturating_mul(2).saturating_mul(display_lines).saturating_sub(height),
+        i64::from(y).saturating_add(1).saturating_mul(2).saturating_mul(view_lines).saturating_sub(height),
         1,
         height.saturating_mul(2),
     )
-    .saturating_add(i64::from(DISPLAY_FIRST_LINE));
-    let narrow = |value: i64| u32::try_from(value.max(0)).unwrap_or(u32::MAX);
-    (narrow(across), narrow(down))
+    .saturating_add(first_line);
+    (narrow(across.max(0)), narrow(down))
 }
 
 /// A move of (`across`, `down`) raster dots in sub-pixels of a canvas of `width` by `height`
-/// showing the display area, rounded down (`docs/naplps-raster.md` RAS-3): what moves an
-/// object's drawing. On the receiver's canvas it is exact, 256 sub-pixels a dot. Moving in
+/// showing `view` of the unit screen, rounded down (`docs/naplps-raster.md` RAS-3): what moves
+/// an object's drawing. On the receiver's canvas it is exact, 256 sub-pixels a dot. Moving in
 /// sub-pixels before the drawing rounds a point to a pixel, rather than in whole canvas pixels
 /// after, lands every point where it would land were the macro drawn at the place moved to, so
 /// the drawing lies inside the object's rectangle ([`Rect::on_canvas`]) on every canvas.
 #[must_use]
-pub fn raster_shift(across: i64, down: i64, width: u32, height: u32) -> (i64, i64) {
-    // On a whole multiple of the receiver's canvas the drawing is made on the receiver's own
-    // geometry and each of its pixels written as a dot of k by k (`dot_scale`).
-    let dot = dot_scale(width, height);
+pub fn raster_shift(across: i64, down: i64, width: u32, height: u32, view: UnitScreenView) -> (i64, i64) {
+    // On a whole multiple of the raster the drawing is made on the raster's own geometry and
+    // each of its pixels written as a dot of k by k (`dot_scale`).
+    let dot = dot_scale(width, height, view);
     let (width, height) = (width.checked_div(dot).unwrap_or(width), height.checked_div(dot).unwrap_or(height));
     (
         scale(across, i64::from(width).saturating_mul(SUBPIXELS), i64::from(RASTER_WIDTH)),
-        scale(down, i64::from(height).saturating_mul(SUBPIXELS), i64::from(DISPLAY_LINES)),
+        scale(down, i64::from(height).saturating_mul(SUBPIXELS), view.lines()),
     )
 }
 
-/// Canvas pixels across and down one raster dot on a canvas of `width` by `height`: k when the
-/// canvas is k times the receiver's canvas of 480 by 460 each way (k = 1, 2, 3 and so on), and
-/// 1 for a canvas of any other size, such as PP3's 640 by 480 (`docs/naplps-raster.md` RAS-3).
-/// On a whole multiple the renderer draws the receiver's picture, raster dot by raster dot, and
-/// writes each dot as k by k pixels, as a teletext page is shown at a whole multiple: so every
-/// canvas pixel belongs to exactly one dot, and whatever covers a dot covers all its pixels.
-/// ANSI X3.110-1983 section 5.3.2.2.6 leaves the display's resolution to the implementation and
-/// maps the logical pel to at least one physical picture element; NeoTeletext's picture
-/// element is the raster dot (DEC-6853), which a magnified display shows as k by k pixels.
+/// Canvas pixels across and down one raster dot on a canvas of `width` by `height` showing
+/// `view`: k when the canvas is k times the view's lines of the raster each way (k = 1, 2, 3 and
+/// so on: 960k by 540k for NeoTeletext's view), and 1 for a canvas of any other size, such as
+/// PP3's 640 by 480 (`docs/naplps-raster.md` RAS-3). On a whole multiple the renderer draws the
+/// receiver's picture, raster dot by raster dot, and writes each dot as k by k pixels, as a
+/// teletext page is shown at a whole multiple: so every canvas pixel belongs to exactly one
+/// dot, and whatever covers a dot covers all its pixels. ANSI X3.110-1983 section 5.3.2.2.6
+/// leaves the display's resolution to the implementation and maps the logical pel to at least
+/// one physical picture element; NeoTeletext's picture element is the raster dot (DEC-7716 item
+/// 6), which a magnified display shows as k by k pixels.
 #[must_use]
-pub fn dot_scale(width: u32, height: u32) -> u32 {
+pub fn dot_scale(width: u32, height: u32, view: UnitScreenView) -> u32 {
     let across = width.checked_div(RASTER_WIDTH).unwrap_or(0);
     let multiple = across >= 1
         && across.checked_mul(RASTER_WIDTH) == Some(width)
-        && across.checked_mul(DISPLAY_LINES) == Some(height);
+        && i64::from(across).checked_mul(view.lines()) == Some(i64::from(height));
     if multiple { across } else { 1 }
 }
 
@@ -274,18 +351,20 @@ pub(crate) fn join(a: Option<Rect>, b: Option<Rect>) -> Option<Rect> {
 }
 
 impl Canvas {
-    /// A canvas filled with colour-map address 0, nominal black.
+    /// A canvas filled with colour-map address 0, nominal black, showing `view` of the unit
+    /// screen: [`UnitScreenView::NEOTELETEXT`] for everything NeoTeletext draws,
+    /// [`UnitScreenView::PP3`] for comparisons with PP3 (DEC-7716 item 3).
     ///
     /// # Errors
     ///
     /// [`Error::CanvasSize`] if a side is zero or larger than the limit.
-    pub fn new(width: u32, height: u32) -> Result<Self, Error> {
+    pub fn new(width: u32, height: u32, view: UnitScreenView) -> Result<Self, Error> {
         if width == 0 || height == 0 || width > MAX_CANVAS_SIDE || height > MAX_CANVAS_SIDE {
             return Err(Error::CanvasSize);
         }
         let count =
             usize::try_from(u64::from(width).saturating_mul(u64::from(height))).map_err(|_| Error::CanvasSize)?;
-        Ok(Self { width, height, dot: dot_scale(width, height), pixels: vec![0; count], written: None })
+        Ok(Self { width, height, view, dot: dot_scale(width, height, view), pixels: vec![0; count], written: None })
     }
 
     /// Width in pixels.
@@ -298,6 +377,12 @@ impl Canvas {
     #[must_use]
     pub fn height(&self) -> u32 {
         self.height
+    }
+
+    /// How much of the unit screen's height the canvas shows.
+    #[must_use]
+    pub fn view(&self) -> UnitScreenView {
+        self.view
     }
 
     /// The colour-map addresses, row by row from the top left.
@@ -423,6 +508,9 @@ pub(crate) trait Surface {
     fn scale_x(&self) -> (i64, i64);
     /// Pixels per unit along y, as a fraction.
     fn scale_y(&self) -> (i64, i64);
+    /// How much of the unit screen's height the surface shows: where the display's top is for
+    /// the terminal's home position, text area and resets (DEC-7716 item 3).
+    fn view(&self) -> UnitScreenView;
     /// Sub-pixels every unit-screen point is moved by before it is rounded to a pixel, across
     /// and down: an object's move (ANIM-11), nothing elsewhere.
     fn subpixel_shift(&self) -> (i64, i64) {
@@ -480,6 +568,9 @@ impl Surface for Window<'_> {
     fn scale_y(&self) -> (i64, i64) {
         self.canvas.scale_y()
     }
+    fn view(&self) -> UnitScreenView {
+        self.canvas.view
+    }
     fn subpixel_shift(&self) -> (i64, i64) {
         self.shift
     }
@@ -530,7 +621,10 @@ impl Surface for Canvas {
         (i64::from(Surface::width(self)), 1)
     }
     fn scale_y(&self) -> (i64, i64) {
-        (i64::from(Surface::height(self)).saturating_mul(DISPLAY_HEIGHT_DENOMINATOR), DISPLAY_HEIGHT_NUMERATOR)
+        view_scale_y(Surface::height(self), self.view)
+    }
+    fn view(&self) -> UnitScreenView {
+        self.view
     }
     fn put(&mut self, x: i32, y: i32, entry: u8) {
         let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else { return };
@@ -568,6 +662,10 @@ impl Surface for MaskSurface<'_> {
     fn scale_y(&self) -> (i64, i64) {
         (i64::from(self.per_unit), 1)
     }
+    fn view(&self) -> UnitScreenView {
+        // A mask's scale is square and no stream is read onto it; the view names nothing here.
+        UnitScreenView::NEOTELETEXT
+    }
     fn put(&mut self, x: i32, y: i32, entry: u8) {
         let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else { return };
         if x >= self.mask.width || y >= self.mask.height {
@@ -586,6 +684,13 @@ impl Surface for MaskSurface<'_> {
         }
         Some(u8::from(self.mask.bit(i64::from(x), i64::from(y))))
     }
+}
+
+/// Pixels per unit along y of a surface `height` pixels high showing `view`: the shown share of
+/// the unit screen's height spans the height.
+pub(crate) fn view_scale_y(height: i32, view: UnitScreenView) -> (i64, i64) {
+    let (numerator, denominator) = view.height();
+    (i64::from(height).saturating_mul(denominator), numerator)
 }
 
 /// The pixel nearest a unit-screen point: PP3 rounds coordinates to the nearest pixel (a corner

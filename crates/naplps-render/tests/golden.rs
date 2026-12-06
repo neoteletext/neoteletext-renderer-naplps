@@ -35,8 +35,12 @@ use common::{colour, macro_rectangle, rectangle, wait};
 /// are placed in raster dots (DEC-6853, `docs/naplps-raster.md` RAS-4), so the sequences with
 /// objects, `layers` and `cycle`, changed; those without kept their pictures. 4: the
 /// historical page's WAITs are played whole (DEC-7745), so its sequence runs to tick 5,580 and
-/// its pictures from the minute on changed; the others kept theirs.
-const FORMAT_VERSION: u32 = 4;
+/// its pictures from the minute on changed; the others kept theirs. 5: objects are placed in
+/// dots of the 960 by 540 raster, which PP3's 640 by 480 shows below 210 lines' height of the
+/// unit screen above it (DEC-7716 items 1 and 3), and the objects of `layers` and `cycle` were
+/// placed again in its dots, so those two sequences changed; those without objects kept their
+/// pictures.
+const FORMAT_VERSION: u32 = 5;
 
 /// The first line of the golden file.
 fn heading() -> String {
@@ -147,15 +151,17 @@ fn written(name: &str, page: &[u8]) -> PathBuf {
     path
 }
 
-/// A macro's rectangle, 16/256 of the unit screen each way, is 31 dots by 38 lines of the
-/// raster (RAS-4) and lies at the display area's lower left; an object's origin of (0, 442) is
-/// its top left corner there.
-const FRAME: &str = "31 38 0 442";
+/// A macro's rectangle, 16/256 of the unit screen each way, is 61 dots by 61 lines of the 960
+/// by 540 raster (RAS-4, DEC-7716 item 2: square units, 60 and the dot of the far edge) and lies
+/// at the raster's lower left; an object's origin of (0, 479) is its top left corner there.
+const FRAME: &str = "61 61 0 479";
 
-/// The pixel of the 640 by 480 canvas the centre of raster dot (`x`, `y`) lands on (RAS-2): x
-/// 640/480 and the lines from the display area's foot, line 479, 480/460, each rounded.
+/// The pixel of the 640 by 480 canvas in PP3's view the centre of raster dot (`x`, `y`) lands
+/// on (RAS-2, DEC-7716 item 3): x 640/960, and the lines up from the raster's foot, line 539,
+/// which is the canvas's foot, 480/750 (the canvas shows 750 lines of the raster's pitch), each
+/// rounded.
 fn pixel_of_dot(x: usize, y: usize) -> (usize, usize) {
-    ((2 * x * 640 + 480) / 960, 479 - (2 * (479 - y) * 480 + 460) / 920)
+    ((2 * x * 640 + 960) / 1920, 479 - (2 * (539 - y) * 480 + 750) / 1500)
 }
 
 /// ANIM-12: three objects that overlap, each drawn by a macro of one colour, played through
@@ -170,10 +176,10 @@ fn the_same_objects_in_each_layer_and_order_are_the_golden_images() {
     }
     page.extend(rectangle(1, 0, 0, 255, 128));
     let page = written("layers", &page);
-    // Objects 1, 2 and 3, each 31 by 38 dots, stepped 11 dots apart so that all three cover
-    // the dot (101, 128) and each shows alone at one corner.
+    // Objects 1, 2 and 3, each 61 by 61 dots, stepped 22 dots apart so that all three cover
+    // the dot (125, 150) and each shows alone at one corner.
     let objects =
-        format!("macro 1 1 0 75 100 {FRAME} 20\nmacro 2 1 0 86 111 {FRAME} 21\nmacro 3 1 0 97 122 {FRAME} 22\n");
+        format!("macro 1 1 0 75 100 {FRAME} 20\nmacro 2 1 0 97 122 {FRAME} 21\nmacro 3 1 0 119 144 {FRAME} 22\n");
     // Within a layer the order decides, then the number; a higher layer wins whatever the
     // order; layer 0 of the animation state is still over the stream's picture.
     let script = "1 order 1 keep 5\n\
@@ -207,7 +213,7 @@ fn the_same_objects_in_each_layer_and_order_are_the_golden_images() {
         let (x, y) = pixel_of_dot(x, y);
         colour(&pictures[&tick], x, y)
     };
-    let (alone, all) = ([(77, 102), (110, 115), (125, 150)], (101, 128));
+    let (alone, all) = ([(77, 102), (140, 130), (170, 195)], (125, 150));
     let [one, two, three] = alone.map(|dot| at(0, dot));
     assert!(one != two && two != three && one != three);
     let top: Vec<[u8; 3]> = (0..16).map(|tick| at(tick, all)).collect();
@@ -312,7 +318,7 @@ fn a_sample_page_painted_at_a_line_pace_is_the_golden_sequence() {
     let stream = fs::read(&page).unwrap();
     // The ticks the line takes, ceil(bytes x 120 / 1,200), and the WAITs' (6 ticks a tenth),
     // as the stream's terminal reports them.
-    let mut canvas = naplps::Canvas::new(640, 480).unwrap();
+    let mut canvas = naplps::Canvas::new(640, 480, naplps::UnitScreenView::PP3).unwrap();
     let waits: u32 = naplps::Terminal::new(4)
         .feed(&mut canvas, &stream)
         .iter()

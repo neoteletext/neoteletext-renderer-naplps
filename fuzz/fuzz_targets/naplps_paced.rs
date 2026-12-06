@@ -10,7 +10,7 @@
 //! of operations (see [`naplps_paced`]); `crates/naplps-fuzz` runs it.
 
 use naplps::limits::MAX_WAIT_HELD_BYTES;
-use naplps::{Canvas, Pace, Player, StrokeFont, Terminal};
+use naplps::{Canvas, Pace, Player, StrokeFont, Terminal, UnitScreenView};
 
 /// The picture drawn on: small, so that an input is quick, as `naplps_stream`'s.
 const WIDTH: u32 = 160;
@@ -80,7 +80,7 @@ impl Reader<'_> {
 /// number of ticks pass than it was given, does not drain, or leaves a different picture than
 /// the bytes fed at once.
 pub fn naplps_paced(data: &[u8]) {
-    let Ok(mut canvas) = Canvas::new(WIDTH, HEIGHT) else { return };
+    let Ok(mut canvas) = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT) else { return };
     let mut terminal = terminal();
     let mut player = Player::new();
     let mut stream = Vec::new();
@@ -126,7 +126,7 @@ pub fn naplps_paced(data: &[u8]) {
         calls = calls.saturating_sub(1);
         let _ = player.advance(&mut terminal, &mut canvas, u32::MAX);
     }
-    let Ok(mut whole) = Canvas::new(WIDTH, HEIGHT) else { return };
+    let Ok(mut whole) = Canvas::new(WIDTH, HEIGHT, UnitScreenView::NEOTELETEXT) else { return };
     let mut at_once = self::terminal();
     let _ = at_once.feed(&mut whole, &stream);
     let _ = at_once.finish(&mut whole);

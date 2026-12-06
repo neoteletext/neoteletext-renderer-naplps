@@ -1,7 +1,6 @@
-//! REQ-5819 version 2, DEC-6857 and `docs/naplps-raster.md` RAS-11 in `naplps-render`: by
-//! default the page is drawn on the 480 by 500 teletext raster, its display area 480 by 460 on
-//! lines 20 to 479 and rows 0 and 24 in the page's background colour; `--double` at twice the
-//! size; `--width`, `--height` and `--border` a bare canvas.
+//! DEC-7715, DEC-7716 item 1 and `docs/naplps-raster.md` RAS-11 in `naplps-render`: by default
+//! the page is drawn on its own 960 by 540 raster, with nothing around it; `--double` at twice
+//! the size, 1,920 by 1,080; `--width`, `--height` and `--border` a bare canvas in PP3's view.
 #![allow(
     clippy::arithmetic_side_effects,
     clippy::indexing_slicing,
@@ -29,26 +28,26 @@ fn render(name: &str, bytes: &[u8], options: &[&str]) -> Vec<u8> {
 }
 
 #[test]
-fn the_raster_holds_480_by_460_on_lines_20_to_479_between_rows_0_and_24_of_the_pages_background() {
+fn the_raster_is_the_whole_picture_960_by_540_and_twice_that_doubled() {
     // RESET (opcode 2/0) with 010 in bits 4 to 6 (Table 15) clears the display to the drawing
-    // colour, then a rectangle in another entry from the display's bottom left corner.
+    // colour, then a rectangle in another entry from the display's bottom left corner. A
+    // rectangle of 64/256 by 16/256 of the unit screen is 240 by 60 dots, units being square
+    // (DEC-7716 item 2), and the dot of its far edge.
     let mut bytes = vec![SO, 0x20, 0x50, 0x40];
     bytes.extend(rectangle(2, 0, 0, 64, 16));
-    for (options, width, height, lines) in [(&[][..], 480, 500, 20), (&["--double"][..], 960, 1000, 40)] {
+    for (options, scale) in [(&[][..], 1), (&["--double"][..], 2)] {
+        let (width, height) = (960 * scale, 540 * scale);
         let picture = render(&format!("raster-{width}"), &bytes, options);
         let header = format!("P6\n{width} {height}\n255\n");
         assert!(picture.starts_with(header.as_bytes()), "{options:?}: a picture of {width} by {height}");
         let at =
             |x: usize, y: usize| -> [u8; 3] { picture[header.len() + (y * width + x) * 3..][..3].try_into().unwrap() };
-        let background = at(width - 1, lines);
-        for y in (0..lines).chain(height - lines..height) {
-            for x in [0, width / 2, width - 1] {
-                assert_eq!(at(x, y), background, "{options:?}: line {y} of rows 0 and 24 is the page's background");
-            }
-        }
-        // The display area's last line is the raster's line `height - lines - 1`.
-        assert_ne!(at(0, height - lines - 1), background, "{options:?}: the rectangle reaches the display's bottom");
-        assert_eq!(at(0, height - lines), background, "{options:?}: below it, row 24");
+        let background = at(width - 1, 0);
+        assert_ne!(at(0, height - 1), background, "{options:?}: the rectangle reaches the raster's bottom");
+        assert_ne!(at(240 * scale, height - 1), background, "{options:?}: and its far edge's dot");
+        assert_eq!(at(241 * scale, height - 1), background, "{options:?}: and no further across");
+        assert_ne!(at(0, height - 61 * scale), background, "{options:?}: up to its far edge's line");
+        assert_eq!(at(0, height - 62 * scale), background, "{options:?}: and no further up");
         assert_eq!(picture.len(), header.len() + width * height * 3);
     }
 }
@@ -56,12 +55,12 @@ fn the_raster_holds_480_by_460_on_lines_20_to_479_between_rows_0_and_24_of_the_p
 #[test]
 fn a_size_or_a_border_draws_a_bare_canvas() {
     // RAS-11: --width and --height draw a bare canvas, the oracle's 640 by 480 among them; a
-    // border alone surrounds the receiver's canvas.
+    // border alone surrounds the receiver's canvas (DEC-7716 item 3).
     let bytes = [SO];
     for (options, header) in [
         (&["--width", "640", "--height", "480"][..], "P6\n640 480\n255\n"),
-        (&["--width", "320"][..], "P6\n320 460\n255\n"),
-        (&["--border", "4"][..], "P6\n488 468\n255\n"),
+        (&["--width", "320"][..], "P6\n320 540\n255\n"),
+        (&["--border", "4"][..], "P6\n968 548\n255\n"),
     ] {
         let picture = render("bare", &bytes, options);
         assert!(picture.starts_with(header.as_bytes()), "{options:?}: {header:?}");

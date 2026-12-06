@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Instant;
 
 use naplps::palette::through_register;
-use naplps::{Canvas, Event, StrokeFont, Terminal};
+use naplps::{Canvas, Event, StrokeFont, Terminal, UnitScreenView};
 use naplps_oracle::compare::{Tolerance, compare};
 use naplps_oracle::frame::Frame;
 use naplps_oracle::session::PAGE_PREAMBLE;
@@ -44,7 +44,7 @@ fn font(reference: &Path) -> StrokeFont {
 
 /// Renders a page as the oracle shows it to PP3, as RGB on PP3's screen.
 fn render(page: &[u8], font: &StrokeFont) -> (Frame, Vec<Event>) {
-    let mut canvas = Canvas::new(WIDTH, HEIGHT).unwrap();
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
     let mut terminal = Terminal::new(PALETTE_BITS);
     terminal.set_font(font.clone());
     let mut events = terminal.feed(&mut canvas, &PAGE_PREAMBLE);
