@@ -124,9 +124,12 @@ pub const WORK_PER_BYTE: u64 = 16;
 /// grows with the screen because the bound is a number of screens (DEC-7716 item 7 and its
 /// design, section 2.6, keep the formula all the same, since a smaller cap would come near real
 /// pages). On oldvga (Intel
-/// Core i3-4130, release build, 5 December 2026) a unit of whole-screen fill costs 36
-/// nanoseconds and of text 23, which puts this allowance at about 2.4 seconds there (estimated
-/// from those figures, not timed on 960 by 540). A whole multiple of the receiver's canvas, such
+/// Core i3-4130, the low-end reference machine, release build, 6 December 2026 at a load of
+/// 0.01 to 0.35 on its 4 threads) the same tests stop at this allowance after 2.33 seconds, for
+/// the fills, the macro of them and the fills sent in pieces of 4,096 bytes alike, three runs
+/// each within 0.03 seconds; on 480 by 460 it was 1.0 second there (5 December 2026), so the
+/// growth is the 2.35 times DEC-7716 item 7 accepted. The validator reads either in 23
+/// milliseconds there. A whole multiple of the receiver's canvas, such
 /// as the 1,920 by 1,080 `naplps-render --double` draws on, is drawn on the receiver's dots and
 /// spends exactly what the receiver's canvas spends ([`crate::dot_scale`]); a canvas of another
 /// size larger than the receiver's spends more for the same figures and reaches the allowance
@@ -143,9 +146,8 @@ pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// the picture is one screen; this leaves each of 64 objects a quarter of a screen besides,
 /// while objects whose macros each fill the screen many times over cannot make one composing
 /// take seconds.
-/// REQ-7743 item 2, measured (above). At oldvga's 23 to 36 nanoseconds a unit (5 December
-/// 2026) it is a composing of at most about 300 milliseconds there (estimated from those
-/// figures).
+/// REQ-7743 item 2, measured (above). On oldvga (6 December 2026, release build, load 0.01 to
+/// 0.35 on its 4 threads) the 96 objects compose in 191 milliseconds.
 pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
 /// Work units each byte a macro expands to costs, paid from the stream's allowance (or, in an
 /// object's macro, from [`MAX_COMPOSE_WORK`]) before the byte is processed: what bounds macro

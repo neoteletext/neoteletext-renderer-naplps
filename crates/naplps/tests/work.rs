@@ -48,9 +48,12 @@ const MEGABYTE: usize = 1 << 20;
 /// receiver's canvas, measured by the server on 19 November 2026 (DEC-6842): 2.36 ms. A
 /// megabyte of them took about five minutes.
 const OLD_FILL: Duration = Duration::from_micros(2360);
-/// The most one drawing of the costliest stream may take: two seconds in a release build, four
-/// times the half second measured; a debug build draws more slowly, about 15 times.
-const DRAWING_BUDGET: Duration = if cfg!(debug_assertions) { Duration::from_secs(30) } else { Duration::from_secs(2) };
+/// The most one drawing of the costliest stream may take: three seconds in a release build. On
+/// the 960 by 540 canvas it measured 2.33 seconds on oldvga, the low-end reference machine, and
+/// 1.28 seconds on foundintelquiet4060 (6 December 2026, `limits::WORK_CAP`), so the test holds
+/// on every machine NeoTeletext runs it on with room for load; a debug build draws more slowly,
+/// about 15 times.
+const DRAWING_BUDGET: Duration = if cfg!(debug_assertions) { Duration::from_secs(45) } else { Duration::from_secs(3) };
 
 /// A coordinate pair of three bytes in the default domain: (`x`/256, `y`/256) of the unit
 /// screen (section 5.3.2.2.3).
