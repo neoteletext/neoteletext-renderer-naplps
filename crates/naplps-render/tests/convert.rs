@@ -87,6 +87,27 @@ fn drawing_beyond_the_old_screen_shows_in_the_bands() {
     assert!(!report.contains("band pixels not the background: 0"), "{report}");
 }
 
+#[test]
+fn crop_paints_the_bands_in_the_background() {
+    // The rectangle of the test above, cropped to the old screen.
+    let base = folder("crop");
+    let page = base.join("page.nap");
+    let mut bytes = vec![SO];
+    bytes.extend(rectangle(1, 192, 32, 128, 32));
+    fs::write(&page, &bytes).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_naplps-render"))
+        .arg("convert")
+        .arg("--crop")
+        .arg(&page)
+        .arg(base.join("converted.nap"))
+        .output()
+        .unwrap();
+    let report = String::from_utf8(output.stdout).unwrap();
+    assert_eq!(output.status.code(), Some(0), "{report}");
+    assert!(report.contains("cropped: the side bands painted in the page's background at the end"), "{report}");
+    assert!(report.contains("band pixels not the background: 0"), "{report}");
+}
+
 /// What one conversion's report says.
 struct Found {
     differing: f64,

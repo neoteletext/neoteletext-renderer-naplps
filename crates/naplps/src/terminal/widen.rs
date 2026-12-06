@@ -46,7 +46,7 @@ use crate::limits::{
     DEFINABLE_CODES, MAX_MACRO_DEPTH, MAX_PDI_BYTES, MAX_PICTURE_STREAM_BYTES, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT,
     RECEIVER_CANVAS_WIDTH, WORK_CAP, WORK_PER_BYTE,
 };
-use crate::operand::{DATA_MASK, Domain, Reader};
+use crate::operand::{DATA_BITS, DATA_MASK, Domain, Reader};
 use crate::raster::{FillPattern, LineTexture};
 use crate::surface::{Surface, UnitScreenView, view_scale_y};
 use crate::work::Work;
@@ -92,6 +92,10 @@ const POINT_SET: u8 = 0x24;
 const FIELD: u8 = 0x38;
 /// INCREMENTAL POINT.
 const INCREMENTAL_POINT: u8 = 0x39;
+/// SELECT COLOR (section 5.3.2.6).
+const SELECT_COLOUR: u8 = 0x3E;
+/// SET & RECTANGLE (FILLED) (section 5.3.3.4): a point, then the rectangle's size.
+const SET_RECTANGLE_FILLED: u8 = 0x33;
 /// SET COLOR.
 const SET_COLOUR: u8 = 0x3C;
 /// The escape character.
@@ -1202,25 +1206,9 @@ impl<'plan> Converter<'plan> {
         if stayed { Err(Refused::Scroll { offset: self.offset }) } else { Ok(()) }
     }
 
-    /// How a PDI is written in the state now: the bytes that invoke the PDI set into the left
-    /// half before it and restore the left half after it, and whether it is written in the right
-    /// half; `None` when no G-set holds the PDI set.
+    /// How a PDI is written in the old terminal's state now: see [`pdi_invocation`].
     fn invocation(&self) -> Option<(Vec<u8>, bool, Vec<u8>)> {
-        let holds = |slot: usize| self.old.g_sets.get(slot) == Some(&CharSet::Pdi);
-        if holds(self.old.gl) {
-            return Some((Vec::new(), false, Vec::new()));
-        }
-        if holds(self.old.gr) {
-            return Some((Vec::new(), true, Vec::new()));
-        }
-        let shift = |slot: usize| match slot {
-            0 => vec![SI],
-            1 => vec![SO],
-            2 => vec![ESC, 0x6E],
-            _ => vec![ESC, 0x6F],
-        };
-        let slot = (0..4).find(|slot| holds(*slot))?;
-        Some((shift(slot), false, shift(self.old.gl)))
+        pdi_invocation(&self.old)
     }
 
     /// Writes the PDIs `commands` (each an opcode and its data values) in the state now, and
@@ -1369,6 +1357,130 @@ impl<'plan> Converter<'plan> {
     }
 }
 
+/// How a PDI is written in `terminal`'s state: the bytes that invoke the PDI set into the left
+/// half before it and restore the left half after it, and whether it is written in the right
+/// half; `None` when no G-set holds the PDI set.
+fn pdi_invocation(terminal: &Terminal) -> Option<(Vec<u8>, bool, Vec<u8>)> {
+    let holds = |slot: usize| terminal.g_sets.get(slot) == Some(&CharSet::Pdi);
+    if holds(terminal.gl) {
+        return Some((Vec::new(), false, Vec::new()));
+    }
+    if holds(terminal.gr) {
+        return Some((Vec::new(), true, Vec::new()));
+    }
+    let shift = |slot: usize| match slot {
+        0 => vec![SI],
+        1 => vec![SO],
+        2 => vec![ESC, 0x6E],
+        _ => vec![ESC, 0x6F],
+    };
+    let slot = (0..4).find(|slot| holds(*slot))?;
+    Some((shift(slot), false, shift(terminal.gl)))
+}
+
+/// The last dot of the left band: the dots of the raster wholly outside the old screen, whose
+/// edges lie on 960 × 7/50 = 134.4 and 960 × 43/50 = 825.6 dots (each dot is its centre ± 1/2),
+/// ⌊W · 7/50 − 1/2⌋ and ⌈W · 43/50 + 1/2⌉ over the common denominator 2 · 50. A dot partly
+/// inside, 134 or 826, keeps what the picture draws there, as the converted picture's own edge
+/// pixels land on it.
+const LEFT_BAND_LAST_DOT: i64 =
+    (2 * RASTER_WIDTH as i64 * SHIFT_NUMERATOR - SHIFT_DENOMINATOR).div_euclid(2 * SHIFT_DENOMINATOR);
+/// The first dot of the right band: see [`LEFT_BAND_LAST_DOT`].
+const RIGHT_BAND_FIRST_DOT: i64 =
+    (2 * RASTER_WIDTH as i64 * (SHIFT_DENOMINATOR - SHIFT_NUMERATOR) + SHIFT_DENOMINATOR + 2 * SHIFT_DENOMINATOR - 1)
+        .div_euclid(2 * SHIFT_DENOMINATOR);
+
+/// Crops a converted picture to the old screen, as PP3 cut it off: after everything `stream`
+/// draws, the side bands (the dots wholly left of 7/50 and right of 43/50 of the unit screen, 0
+/// to 133 and 827 to 959) are painted in the page's background, the colour-map entry the
+/// display was last cleared to, which is what they show where nothing is drawn. `stream` is a
+/// stream [`widen`] wrote and `font` the font it was converted with. A picture drawing into the
+/// bands shows there what PP3 never showed; cropping is for the pictures whose composition
+/// ends at the old screen's edge (the NAPLPS demonstration channel's band rule).
+///
+/// `None` when the stream ends where the commands cannot follow it (inside a definition, an
+/// escape sequence, a shift or a control waiting for its byte, or with no G-set holding the PDI
+/// set), when they would not select the background's entry, or when the stream with them would
+/// be over [`MAX_PICTURE_STREAM_BYTES`] or stop at the work limit.
+#[must_use]
+pub fn crop_bands(stream: &[u8], font: Option<&Arc<StrokeFont>>) -> Option<Vec<u8>> {
+    let size = |value: u32| i32::try_from(value).unwrap_or(i32::MAX);
+    let mut surface = Geometry {
+        width: size(RECEIVER_CANVAS_WIDTH),
+        height: size(RECEIVER_CANVAS_HEIGHT),
+        view: UnitScreenView::NEOTELETEXT,
+    };
+    let mut terminal = terminal(font);
+    terminal.run(&mut surface, &[], false);
+    terminal.run(&mut surface, stream, false);
+    if terminal.recording.is_some() || terminal.single_shift.is_some() || !matches!(terminal.pending, Pending::None) {
+        return None;
+    }
+    let (before, right, after) = pdi_invocation(&terminal)?;
+    let half = if right { RIGHT_HALF } else { 0 };
+    let entry = terminal.screen_colour();
+    // TEXTURE: solid fill, no highlight, solid line; the mask size is left as it is.
+    let mut commands: Vec<(u8, Vec<u8>)> =
+        vec![(TEXTURE, vec![texture_byte(FillPattern::Solid, false, LineTexture::Solid)])];
+    // SELECT COLOR with the entry as one single-value operand of the stream's domain, its most
+    // significant bits naming the entry (section 5.3.2.6.1).
+    let single_bytes = terminal.domain.single_bytes.clamp(1, 4);
+    let width = DATA_BITS.saturating_mul(u32::try_from(single_bytes).unwrap_or(4));
+    let bits = terminal.palette.bits();
+    let value = if width >= bits {
+        u32::from(entry).wrapping_shl(width.saturating_sub(bits))
+    } else {
+        u32::from(entry).wrapping_shr(bits.saturating_sub(width))
+    };
+    let colour: Vec<u8> = (0..single_bytes)
+        .rev()
+        .map(|index| {
+            let shift = DATA_BITS.saturating_mul(u32::try_from(index).unwrap_or(0));
+            u8::try_from(value.wrapping_shr(shift) & u32::from(DATA_MASK)).unwrap_or(0)
+        })
+        .collect();
+    commands.push((SELECT_COLOUR, colour));
+    // DOMAIN at six-byte operands, keeping the single-value length, with the logical pel (0, 0),
+    // one dot of the raster (DEC-7716 item 6): a filled rectangle's edge is drawn with the pel,
+    // so a larger one would reach past the old screen's edge into the picture.
+    let mut domain = vec![domain_byte(single_bytes)];
+    push_operand(&mut domain, (0, 0));
+    commands.insert(0, (DOMAIN, domain));
+    // The bands, from a dot below the display to a dot above it and a dot beyond the canvas
+    // outside; inside, each ends on the centre of its last dot (see [`LEFT_BAND_LAST_DOT`]),
+    // where the rectangle's edge is drawn.
+    let dot = nearest(1i128 << OPERAND_FRACTION_BITS, i128::from(RASTER_WIDTH));
+    let centre = |dot: i64| nearest(i128::from(dot) << OPERAND_FRACTION_BITS, i128::from(RASTER_WIDTH));
+    let whole = steps(ONE, Map::Same);
+    let bottom = dot.saturating_neg();
+    let height = steps(terminal.display_top, Map::Same).saturating_add(dot.saturating_mul(2));
+    for (from, to) in
+        [(dot.saturating_neg(), centre(LEFT_BAND_LAST_DOT)), (centre(RIGHT_BAND_FIRST_DOT), whole.saturating_add(dot))]
+    {
+        let mut data = Vec::new();
+        push_operand(&mut data, (from, bottom));
+        push_operand(&mut data, (to.saturating_sub(from), height));
+        commands.push((SET_RECTANGLE_FILLED, data));
+    }
+    let mut bytes = before;
+    for (opcode, data) in &commands {
+        bytes.push(half | opcode);
+        bytes.extend(data.iter().map(|value| half | DATA_BIT | (value & DATA_MASK)));
+    }
+    bytes.extend_from_slice(&after);
+    terminal.run(&mut surface, &bytes, false);
+    if terminal.colour != entry {
+        return None;
+    }
+    let mut out = Vec::with_capacity(stream.len().saturating_add(bytes.len()));
+    out.extend_from_slice(stream);
+    out.extend_from_slice(&bytes);
+    if out.len() > MAX_PICTURE_STREAM_BYTES || stops_at_work(&out, UnitScreenView::NEOTELETEXT, font) {
+        return None;
+    }
+    Some(out)
+}
+
 /// `first` followed by `then`, [`LOOKAHEAD`] bytes at most.
 fn joined(first: &[u8], then: &[u8]) -> Vec<u8> {
     first.iter().chain(then).copied().take(LOOKAHEAD).collect()
@@ -1423,6 +1535,11 @@ mod tests {
             let six = Domain { single_bytes: 1, multi_bytes: 6, three_d: false };
             assert_eq!(Reader::new(&bytes).colour(six), Some(colour));
         }
+    }
+
+    #[test]
+    fn the_bands_are_the_dots_wholly_outside_the_old_screen() {
+        assert_eq!((LEFT_BAND_LAST_DOT, RIGHT_BAND_FIRST_DOT), (133, 827));
     }
 
     #[test]

@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use naplps::limits::{MAX_PDI_BYTES, MAX_PICTURE_STREAM_BYTES};
-use naplps::widen::{Refused, widen};
+use naplps::widen::{Refused, crop_bands, widen};
 use naplps::{Canvas, Event, StrokeFont, Terminal, UnitScreenView, Validator, multi_value_operand};
 
 /// NeoTeletext's own stroke font, the receiver's.
@@ -50,6 +50,8 @@ const SET_ARC_FILLED: u8 = 0x2F;
 const SET_RECTANGLE_FILLED: u8 = 0x33;
 /// SET POLYGON (FILLED).
 const SET_POLYGON_FILLED: u8 = 0x37;
+/// TEXTURE.
+const TEXTURE: u8 = 0x23;
 /// INCREMENTAL POINT.
 const INCREMENTAL_POINT: u8 = 0x39;
 /// SET COLOR.
@@ -322,4 +324,55 @@ fn a_converted_stream_converts_again_without_refusal() {
     let widened = converted(&shapes());
     assert!(draws_clean(&widened.stream));
     assert!(widen(&widened.stream, None).is_ok());
+}
+
+/// A picture drawing beyond both edges of the old screen, which ends with vertical hatching in
+/// force and the primary set in the left half.
+fn into_the_bands() -> Vec<u8> {
+    let mut stream = vec![SO];
+    stream.extend([SET_COLOUR, DATA | 0b11_1111, DATA, DATA]);
+    // From x = −40/256 to 215/256, and from 40/256 to 295/256.
+    stream.extend(pdi(SET_RECTANGLE_FILLED, &[(-40, 10), (255, 100)]));
+    stream.extend(pdi(SET_RECTANGLE_FILLED, &[(40, 120), (255, 60)]));
+    stream.extend([TEXTURE, DATA | 0b00_1000, SI]);
+    stream
+}
+
+#[test]
+fn cropping_paints_the_bands_and_keeps_the_old_screen() {
+    let original = into_the_bands();
+    let widened = converted(&original);
+    assert!(compare(&original, &widened.stream).band > 0, "the picture draws into the bands");
+    let cropped = crop_bands(&widened.stream, Some(&font())).expect("the stream can be cropped");
+    assert!(cropped.starts_with(&widened.stream), "the crop follows the stream");
+    assert!(draws_clean(&cropped));
+    let uncropped_found = compare(&original, &widened.stream);
+    let cropped_found = compare(&original, &cropped);
+    assert_eq!(cropped_found.band, 0, "the bands are the background");
+    assert_eq!(cropped_found.differing, uncropped_found.differing, "the old screen is unchanged");
+    // On the receiver's own canvas: the dots wholly outside the old screen (0 to 133 and 827 to
+    // 959) are the background, every other dot is as the stream drew it.
+    let receiver = (960, 540);
+    let (before, _) = drawn(&widened.stream, receiver, UnitScreenView::NEOTELETEXT);
+    let (after, background) = drawn(&cropped, receiver, UnitScreenView::NEOTELETEXT);
+    let mut painted = 0;
+    for y in 0..receiver.1 {
+        for x in 0..receiver.0 {
+            let index = (y * receiver.0 + x) as usize;
+            if x <= 133 || x >= 827 {
+                assert_eq!(after[index], background, "dot ({x}, {y}) of a band");
+                painted += usize::from(before[index] != background);
+            } else {
+                assert_eq!(after[index], before[index], "dot ({x}, {y}) of the old screen");
+            }
+        }
+    }
+    assert!(painted > 0, "the crop painted over what the stream drew in the bands");
+}
+
+#[test]
+fn a_stream_ending_inside_a_definition_is_not_cropped() {
+    let mut stream = converted(&shapes()).stream;
+    stream.extend([DEF_MACRO, 0x21, SO]);
+    assert_eq!(crop_bands(&stream, Some(&font())), None);
 }

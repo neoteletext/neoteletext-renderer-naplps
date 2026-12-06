@@ -3,8 +3,12 @@
 //! verifies the result by drawing both.
 //!
 //! ```text
-//! naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] IN OUT
+//! naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] [--crop] IN OUT
 //! ```
+//!
+//! `--crop` crops the result to the old screen with [`naplps::widen::crop_bands`]: the side
+//! bands are painted in the page's background after everything the picture draws, for a
+//! picture whose composition ends at the old screen's edge.
 //!
 //! **Verification by drawing** (DEC-7716 item 15). The original is drawn in PP3's view on a
 //! canvas of 1,382 by 1,080, which shows the old visible unit screen at the converted picture's
@@ -18,7 +22,7 @@
 //! two drawings side by side at half size, for looking at.
 //!
 //! The exit status is 0 when the picture was converted, 1 when [`naplps::widen`] refused it
-//! (the report says why) and 2 when the conversion could not run.
+//! or `--crop` could not crop it (the report says why) and 2 when the conversion could not run.
 
 use std::fmt::Write as _;
 use std::fs;
@@ -32,8 +36,7 @@ use naplps::{Canvas, Rgb, StrokeFont, Terminal, UnitScreenView};
 use crate::DEFAULT_PALETTE_BITS;
 
 /// The usage line.
-pub const USAGE: &str =
-    "usage: naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] IN OUT";
+pub const USAGE: &str = "usage: naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm] [--crop] IN OUT";
 
 /// The converted picture's canvas: the raster doubled (RAS-11), 1,920 by 1,080.
 const WIDE_WIDTH: u32 = 2 * naplps::limits::RASTER_WIDTH;
@@ -82,6 +85,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
     let mut teletext_path = None;
     let mut report_path = None;
     let mut compare_path = None;
+    let mut crop = false;
     let mut operands = Vec::new();
     let mut arguments = arguments;
     while let Some(argument) = arguments.next() {
@@ -91,6 +95,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
             "--teletext" => teletext_path = Some(value("--teletext")?),
             "--report" => report_path = Some(value("--report")?),
             "--compare" => compare_path = Some(value("--compare")?),
+            "--crop" => crop = true,
             other if other.starts_with("--") => return Err(format!("unknown option {other}")),
             other => operands.push(other.to_owned()),
         }
@@ -111,10 +116,21 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
         None => Vec::new(),
     };
     let mut report = format!("{in_path}: {} bytes\n", page.len());
-    let outcome = match widen::widen(&page, font.as_ref()) {
+    let widened =
+        widen::widen(&page, font.as_ref()).map_err(|refused| format!("refused: {refused}")).and_then(|mut widened| {
+            if crop {
+                widened.stream = widen::crop_bands(&widened.stream, font.as_ref())
+                    .ok_or("refused: the side bands cannot be cropped where the stream ends")?;
+            }
+            Ok(widened)
+        });
+    let outcome = match widened {
         Ok(widened) => {
             fs::write(out_path, &widened.stream).map_err(|error| format!("{out_path}: {error}"))?;
             describe(&mut report, &widened);
+            if crop {
+                report.push_str("cropped: the side bands painted in the page's background at the end\n");
+            }
             let drawings = Drawings::new(&page, &widened.stream, font.as_ref(), &sets)?;
             drawings.verify(&mut report);
             if let Some(path) = &compare_path {
@@ -123,7 +139,7 @@ pub fn run(arguments: impl Iterator<Item = String>) -> Result<Outcome, String> {
             Outcome { report, refused: false }
         }
         Err(refused) => {
-            let _ = writeln!(report, "refused: {refused}");
+            let _ = writeln!(report, "{refused}");
             Outcome { report, refused: true }
         }
     };
