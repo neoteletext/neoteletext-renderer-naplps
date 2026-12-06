@@ -1,6 +1,6 @@
 # Sample pages
 
-120 designed NAPLPS pages, each different in visual style and application purpose: news, weather, timetables, lessons, games, maps, charts, advertisements, posters and more.
+226 designed NAPLPS pages, each different in visual style and application purpose: news, weather, timetables, lessons, games, maps, charts, advertisements, posters and more.
 
 | Directory | Pages | What |
 |---|---|---|
@@ -10,6 +10,7 @@
 | `set-3/` | 061 to 085 | Patterns and art styles: tartan, De Stijl, woodcut, stained glass, posters. |
 | `set-4/` | 086 to 110 | Tickets, cards, puzzles, reports, guides, results boards, signs. |
 | `set-5/` | 111 to 120 | Text: every size, spacing, path, rotation, cursor mode, positioning control, accent and repeat, in ten real pages (CONCEPTS.md lists what each covers). |
+| `set-6/` to `set-17/` | 121 to 226 | Later sets, five to ten pages each (one in `set-12/`): art studies, then videotex services of the period such as catalogues, front pages, prices and health pages; each set's `CONCEPTS.md` and `DESIGN.md` say what its pages cover. |
 
 In each directory:
 
