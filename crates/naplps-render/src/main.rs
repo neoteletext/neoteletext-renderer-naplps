@@ -47,6 +47,10 @@
 //!
 //! `naplps-render check [--font FILE] [--objects FILE] [--title TEXT] PAGE` checks a page for
 //! its author instead of drawing it to a file ([`check`]).
+//!
+//! `naplps-render convert [--font FILE] [--teletext ENGINE] [--report FILE] [--compare OUT.ppm]
+//! IN OUT` converts a picture authored for PP3's screen to NeoTeletext's 960 by 540 raster and
+//! verifies it by drawing ([`convert`]).
 #![deny(
     clippy::indexing_slicing,
     clippy::string_slice,
@@ -67,6 +71,7 @@ use naplps::limits::{RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
 use naplps::{Canvas, Event, Pace, Player, Rgb, StrokeFont, Terminal, UnitScreenView};
 
 mod check;
+mod convert;
 mod play;
 mod teletext_sets;
 
@@ -104,6 +109,19 @@ fn main() -> ExitCode {
             }
             Err(message) => {
                 eprintln!("naplps-render check: {message}");
+                ExitCode::from(EXIT_FAILED)
+            }
+        };
+    }
+    if arguments.peek().is_some_and(|first| first == "convert") {
+        let _ = arguments.next();
+        return match convert::run(arguments) {
+            Ok(outcome) => {
+                print!("{}", outcome.report);
+                if outcome.refused { ExitCode::from(EXIT_REFUSED) } else { ExitCode::SUCCESS }
+            }
+            Err(message) => {
+                eprintln!("naplps-render convert: {message}");
                 ExitCode::from(EXIT_FAILED)
             }
         };

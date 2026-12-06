@@ -189,6 +189,12 @@ pub const TENTH_TICKS: u32 = 6;
 /// a receiver linking both asserts equal: 256 KiB, a quarter of the largest page `naplps-render`
 /// reads (`MAX_PAGE_BYTES`), not measured beyond that.
 pub const MAX_WAIT_HELD_BYTES: usize = 262_144;
+/// The longest NAPLPS stream a NeoTeletext picture carries, which [`crate::widen`] holds its
+/// result to: 1 MiB, the engine's `MAX_PICTURE_STREAM_BYTES` (neoteletext-renderer-teletext,
+/// `neoteletext-formats/src/picture_text.rs`), which the browser's fetcher repeats; a converted
+/// picture over it could not be carried (DEC-7716 item 15).
+/// REQ-7743 item 2: the converter's output, the bound of the records it is written into.
+pub const MAX_PICTURE_STREAM_BYTES: usize = 1_048_576;
 
 // ----- Text a picture carries and never draws (DEC-6638 items 3 and 6) ---------------------------
 

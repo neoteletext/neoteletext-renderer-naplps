@@ -78,6 +78,7 @@ pub use play::{Pace, Player};
 pub use raster::{FillPattern, LineTexture};
 pub use surface::{Canvas, Rect, UnitScreenView, dot_scale, raster_dot, raster_shift};
 pub use teletext::{TELETEXT_SET_COUNT, TELETEXT_SETS};
+pub use terminal::widen;
 pub use terminal::{
     Act, Animation, CharSet, Diagnostics, Event, Look, Object, ObjectKind, REFUSAL_KINDS, Refusal, Terminal, Validator,
 };

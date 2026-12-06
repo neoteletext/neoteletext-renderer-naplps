@@ -23,6 +23,8 @@ mod paced;
 mod stream;
 #[path = "../../../fuzz/fuzz_targets/naplps_validator.rs"]
 mod validator;
+#[path = "../../../fuzz/fuzz_targets/naplps_widen.rs"]
+mod widen;
 
 use std::fmt::Debug;
 use std::path::{Path, PathBuf};
@@ -354,4 +356,38 @@ fn naplps_paced_holds_on_generated_inputs() {
 #[ignore = "the long run of the full gate: scripts/check.sh full"]
 fn naplps_paced_holds_on_generated_inputs_at_length() {
     search_paced(PACED_LONG);
+}
+
+// ----- naplps_widen --------------------------------------------------------------------------
+
+/// An input of `naplps_widen`: a stream of bytes biased as `naplps_stream`'s are.
+fn widen_input((stream,): &(Vec<(u8, u8)>,)) -> Vec<u8> {
+    stream.iter().copied().map(biased).collect()
+}
+
+/// The inputs of a run of the push gate, and the longest of their streams.
+const WIDEN_QUICK: (u32, usize) = (64, 400);
+/// The inputs of a run of the full gate, and the longest of their streams.
+const WIDEN_LONG: (u32, usize) = (3000, 1200);
+
+fn search_widen((cases, length): (u32, usize)) {
+    let strategy = (vec((any::<u8>(), any::<u8>()), 0..=length),);
+    search("naplps_widen", widen::naplps_widen, &strategy, widen_input, cases);
+}
+
+#[test]
+fn naplps_widen_holds_on_every_kept_input_and_on_the_empty_one() {
+    replay("naplps_widen", widen::naplps_widen);
+    widen::naplps_widen(&[]);
+}
+
+#[test]
+fn naplps_widen_holds_on_generated_inputs() {
+    search_widen(WIDEN_QUICK);
+}
+
+#[test]
+#[ignore = "the long run of the full gate: scripts/check.sh full"]
+fn naplps_widen_holds_on_generated_inputs_at_length() {
+    search_widen(WIDEN_LONG);
 }

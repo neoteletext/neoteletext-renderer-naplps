@@ -28,6 +28,7 @@ mod diagnostics;
 mod objects;
 mod reading;
 mod validator;
+pub mod widen;
 
 pub use diagnostics::{Diagnostics, REFUSAL_KINDS, Refusal};
 pub use objects::{Animation, Look, Object, ObjectKind};
