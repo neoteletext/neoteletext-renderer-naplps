@@ -101,39 +101,51 @@ pub const RECEIVER_CANVAS_PIXELS: u64 = RECEIVER_CANVAS_WIDTH as u64 * RECEIVER_
 pub const WORK_PER_BYTE: u64 = 16;
 /// Work units a stream may save up, and its allowance at the start (TODO-6844, DEC-6851): 128
 /// whole-screen fills of the receiver's canvas, 66,355,200 units on 960 by 540 (DEC-7716 item 7
-/// keeps the formula; it was 28,262,400 on the former 480 by 460). The figures below were
-/// measured on the former canvas of 480 by 460 and are not yet measured again on 960 by 540 with
-/// the converted corpus (TODO-7718 step 8). Measured
-/// on that canvas on 19 November 2026 (DEC-6857; the ignored test
-/// `the_corpus_draws_within_the_work_allowance` of `tests/work.rs`, release build) over the same
-/// 680 pages: the NAPLPS corpus of `~/devel/teletext-reference/NAPLPS` (484 files), the
-/// repository's 120 sample pages and the 76 pictures of the naplpsdemo channel at its
-/// `livedevelopment` b0086ed. The heaviest, Telidon's `girl.nap` (20,438 bytes), needs an
-/// allowance of 8,633,862 units at this earning, 39.1 screens, so the bound is 3.27 times the
-/// heaviest page of the corpus; the heaviest sample page needs 6.3 screens and the heaviest
-/// picture of the channel 4.2 (margins of 20 and 30). A stream of 1 MiB may spend this and
-/// 16,777,216 units more; the costliest the tests know, whole-screen fills and a macro of them
-/// called again and again, stop at this allowance after 345 milliseconds in a release build on
-/// `x86_64` Linux (`tests/work.rs`), where they drew for about five minutes and twenty minutes
-/// before. A whole multiple of the receiver's canvas, such as the 1,920 by 1,080 `naplps-render
-/// --double` draws on, is drawn on the receiver's dots and spends exactly what the receiver's
-/// canvas spends ([`crate::dot_scale`]); a canvas of another size larger than the receiver's
-/// spends more for the same figures and reaches the allowance sooner.
-/// REQ-7743 item 2, measured against the corpus (above). On oldvga (Intel Core i3-4130,
-/// `x86_64` Linux, release build, 5 December 2026) whole-screen fills to this allowance take
-/// 1.0 second, the dearest drawing a unit there (36 nanoseconds); text takes 23 nanoseconds a
-/// unit.
+/// keeps the formula; it was 28,262,400 on the former 480 by 460).
+///
+/// Measured again on 960 by 540 on 6 December 2026 (TODO-7718 step 8; the ignored test
+/// `the_corpus_draws_within_the_work_allowance` of `tests/work.rs`, release build, on
+/// foundintelquiet4060, an Intel Core i9-10900KF, `x86_64` Linux) over 934 pages: the NAPLPS
+/// corpus of `~/devel/teletext-reference/NAPLPS` converted to 960 by 540 by [`crate::widen`]
+/// (482 pages; Telidon's `girl.nap`, in its two copies, scrolls and is refused), the
+/// repository's 226 sample pages as authored and their 226 converted copies. The heaviest,
+/// sample 188 unconverted, needs an allowance of 10,721,730 units at this earning, 20.7 screens:
+/// the bound is 6.19 times it. The heaviest converted page of the corpus, `lily`, needs
+/// 10,184,199 units (19.6 screens, 6.52 times under), `tako` 7,989,884 (15.4 screens, 8.30
+/// times), and the heaviest converted sample, 188, 6,164,818 (11.9 screens, 10.76 times): every
+/// page is well within a third of the bound, the point at which DEC-6851 reconsiders it.
+///
+/// A stream of 1 MiB may spend this and 16,777,216 units more; the costliest the tests know,
+/// whole-screen fills and a macro of them called again and again, stop at this allowance after
+/// 1.28 and 1.29 seconds on 960 by 540 (6 December 2026, release build, foundintelquiet4060 at a
+/// load of about 2.5 on its 20 threads, wall-clock time from `tests/work.rs`; the validator
+/// reads either in 13 milliseconds), where the renderer before this bound drew for about five
+/// and twenty minutes. On the former 480 by 460 it was 345 milliseconds on chunko; the time
+/// grows with the screen because the bound is a number of screens (DEC-7716 item 7 and its
+/// design, section 2.6, keep the formula all the same, since a smaller cap would come near real
+/// pages). On oldvga (Intel
+/// Core i3-4130, release build, 5 December 2026) a unit of whole-screen fill costs 36
+/// nanoseconds and of text 23, which puts this allowance at about 2.4 seconds there (estimated
+/// from those figures, not timed on 960 by 540). A whole multiple of the receiver's canvas, such
+/// as the 1,920 by 1,080 `naplps-render --double` draws on, is drawn on the receiver's dots and
+/// spends exactly what the receiver's canvas spends ([`crate::dot_scale`]); a canvas of another
+/// size larger than the receiver's spends more for the same figures and reaches the allowance
+/// sooner.
+/// REQ-7743 item 2, measured against the corpus (above).
 pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// Work units one [`crate::Terminal::compose`] may spend drawing its objects' macros and
 /// covers, all together (TODO-6844, DEC-6851): 16 whole-screen fills of the receiver's
 /// canvas, 8,294,400 units on 960 by 540 (DEC-7716 item 7 keeps the formula; 3,532,800 on the
-/// former 480 by 460, where it was measured): 64 objects that each fill the screen 512 times
-/// compose in about 51 milliseconds in a release build on 480 by 460 (`tests/work.rs`, 19 November 2026). A whole
-/// repaint of the picture is one screen; this leaves each of 64 objects a quarter
-/// of a screen besides, while 64 objects whose macros each fill the screen many times over can
-/// no longer make one composing take seconds.
+/// former 480 by 460). Measured on 960 by 540 on 6 December 2026 (`tests/work.rs`, release
+/// build, foundintelquiet4060, an Intel Core i9-10900KF at a load of about 2.5 on its 20
+/// threads): 96 objects that each fill the screen 512 times compose in 123 milliseconds, where
+/// 64 such objects took 51 milliseconds on 480 by 460 (19 November 2026). A whole repaint of
+/// the picture is one screen; this leaves each of 64 objects a quarter of a screen besides,
+/// while objects whose macros each fill the screen many times over cannot make one composing
+/// take seconds.
 /// REQ-7743 item 2, measured (above). At oldvga's 23 to 36 nanoseconds a unit (5 December
-/// 2026) it is a composing of at most about 127 milliseconds there.
+/// 2026) it is a composing of at most about 300 milliseconds there (estimated from those
+/// figures).
 pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
 /// Work units each byte a macro expands to costs, paid from the stream's allowance (or, in an
 /// object's macro, from [`MAX_COMPOSE_WORK`]) before the byte is processed: what bounds macro
