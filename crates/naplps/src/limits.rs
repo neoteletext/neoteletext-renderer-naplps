@@ -284,6 +284,37 @@ pub const MAX_DEFINITION_BYTES: usize = MAX_ALL_MACRO_BYTES
 /// levels; the bodies are the definitions', counted once in [`MAX_DEFINITION_BYTES`].
 /// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
 pub const MAX_MACRO_CALL_BYTES: usize = grown_vector_bytes(MAX_MACRO_DEPTH, size_of::<(u8, usize)>());
+
+// ----- The `NAPLPS_OBJECTS` record, which sizes the objects' memory (DEC-8009) ----------------
+// The engine's reader (neoteletext-renderer-teletext, `crates/neoteletext-web/src/records/
+// naplps_objects.rs`, type 39; ANIM-11's table) gives the renderer its objects. This crate has
+// no dependency (it is `no_std` and depends on nothing), so it states the record's figures, and
+// a program linking both asserts them equal to the engine's.
+
+/// The most bytes of a `NAPLPS_OBJECTS` record's body: the engine's record frame's largest body,
+/// `neoteletext_audio::MAX_FRAMED_BODY`, which the engine's reader names
+/// `naplps_objects::MAX_BYTES` (DEC-8009; TODO-7749 step 9, which raised it from 6,729).
+/// REQ-7743 item 4: imposed by the record frame.
+pub const OBJECTS_RECORD_MAX_BODY_BYTES: usize = 8_184;
+/// The bytes of a `NAPLPS_OBJECTS` record's body before its first object: the page, the
+/// sub-code and the generation, two bytes each, then the count and the flags (ANIM-11's table).
+/// REQ-7743 item 4: the record's format.
+pub const OBJECTS_RECORD_HEADER_BYTES: usize = 2 + 2 + 2 + 1 + 1;
+/// The bytes of one object of a `NAPLPS_OBJECTS` record before its frames and label: the number
+/// (2); the kind, flags, layer and order (4); x, y, width, height and the origin's x and y (12);
+/// the frame count, the cover, the three looks and the label length (6) (ANIM-11's table).
+/// REQ-7743 item 4: the record's format.
+pub const OBJECTS_RECORD_OBJECT_BYTES: usize = 2 + 4 + 12 + 6;
+/// The most objects one `NAPLPS_OBJECTS` record gives: every count its one-byte count field
+/// says (DEC-8009, which removed the count of 64).
+/// REQ-7743 item 4: the record's format.
+pub const OBJECTS_RECORD_MOST_OBJECTS: usize = u8::MAX as usize;
+/// The most frames one object of a `NAPLPS_OBJECTS` record has: its one-byte frame count (the
+/// engine's `naplps_objects::MAX_OBJECT_FRAMES`). The renderer holds up to
+/// [`MAX_OBJECT_FRAMES`], one more, as many as a frame number names.
+/// REQ-7743 item 4: the record's format.
+pub const OBJECTS_RECORD_MOST_FRAMES: usize = u8::MAX as usize;
+
 /// The memory one object's frames and label hold, each at its length: what
 /// [`object_state_bytes`] adds for an object beyond its place in the objects' lists.
 #[must_use]
@@ -306,15 +337,56 @@ pub const fn objects_held_bytes(count: usize, parts: usize) -> usize {
         .saturating_add(parts)
 }
 
+/// The most memory the objects of one `NAPLPS_OBJECTS` record can make a terminal hold, as
+/// [`objects_held_bytes`] counts it, with every object holding an animation state and a pointer
+/// look. For each count of objects the record can give, the body's bytes left after the header
+/// and the objects' fixed bytes are carried in frames and labels, at most
+/// [`OBJECTS_RECORD_MOST_FRAMES`] and [`MAX_LABEL_BYTES`] an object; each carried byte is held
+/// once, and each frame list and label that is not empty is an allocation of its own
+/// ([`ALLOCATION_OVERHEAD_BYTES`]), two an object at most and one a byte at most. The largest
+/// over every count is the bound.
+const fn largest_objects_record_bytes() -> usize {
+    let room = OBJECTS_RECORD_MAX_BODY_BYTES.saturating_sub(OBJECTS_RECORD_HEADER_BYTES);
+    let most_parts_an_object = OBJECTS_RECORD_MOST_FRAMES.saturating_add(MAX_LABEL_BYTES);
+    let mut largest = 0;
+    let mut count = 0;
+    while count <= OBJECTS_RECORD_MOST_OBJECTS {
+        let fixed = count.saturating_mul(OBJECTS_RECORD_OBJECT_BYTES);
+        if fixed > room {
+            break;
+        }
+        let carried = min(room.saturating_sub(fixed), count.saturating_mul(most_parts_an_object));
+        let allocations = min(carried, count.saturating_mul(2));
+        let held =
+            objects_held_bytes(count, carried.saturating_add(allocations.saturating_mul(ALLOCATION_OVERHEAD_BYTES)));
+        if held > largest {
+            largest = held;
+        }
+        count = count.saturating_add(1);
+    }
+    largest
+}
+
+/// The lesser of two counts, in a constant expression.
+const fn min(first: usize, second: usize) -> usize {
+    if first < second { first } else { second }
+}
+
 /// The memory a terminal's objects and their state may hold (ANIM-6, ANIM-11): the objects,
 /// each with its frames and label at their length, and their animation states and pointer
 /// looks, one of each for each object, as [`object_state_bytes`] counts them. A set of objects
 /// or an object that would take them past it is refused whole ([`crate::Error::ObjectsTooLarge`]).
-/// A validator has none. REQ-7743 item 2: memory, measured as itself. It is the figure, on a
-/// 64-bit target, that the counts it replaced allowed: 64 objects, each with 16 frames and a
-/// 64-byte label, with their states and looks (DEC-7745); 96 objects of one frame and no label
-/// fit it.
-pub const MAX_OBJECT_STATE_BYTES: usize = 21_088;
+/// A validator has none.
+///
+/// REQ-7743 item 2: memory, measured as itself, on hostile input. It is what the largest
+/// `NAPLPS_OBJECTS` record can make the renderer hold, derived from the record's figures above
+/// (`largest_objects_record_bytes`), so that every record the format allows is taken and nothing
+/// larger is (DEC-8009, which removed the count of 64 objects). On a 64-bit target that record is
+/// 255 macro objects, each of one frame and a label, with the body's 1,546 bytes left in labels:
+/// 65,360 bytes. 300 objects of one frame and no label fit (65,164 bytes), or 354 regions of
+/// neither. It replaced 21,088 bytes, what 64 objects of 16 frames and 64-byte labels held
+/// (DEC-7745), which held about 96 objects of one frame.
+pub const MAX_OBJECT_STATE_BYTES: usize = largest_objects_record_bytes();
 
 /// The memory `objects` hold as a terminal holds them, at most ([`objects_held_bytes`]): the
 /// lists grown by doubling, each object's frames and label at their length, and an animation
@@ -347,7 +419,7 @@ pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
 /// besides the stroke font and the provided sets its caller gives it, which
 /// [`crate::Terminal::held_bytes`] counts as given, and the canvas, which is the caller's: its
 /// own structure, [`MAX_DEFINITION_BYTES`], [`MAX_MACRO_CALL_BYTES`], [`MAX_OBJECT_STATE_BYTES`]
-/// and [`MAX_READING_STATE_BYTES`]: 4,123,997 bytes on a 64-bit target. A server counts each reader
+/// and [`MAX_READING_STATE_BYTES`]: 4,168,269 bytes on a 64-bit target. A server counts each reader
 /// at [`crate::Validator::held_bytes`], or at this figure without asking (TODO-6854).
 /// REQ-7743 item 2: the memory bound itself, derived above.
 pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
@@ -360,3 +432,20 @@ const _: () = assert!(MAX_BITMAP_WIDTH as u32 == u16::BITS);
 const _: () = assert!(MAX_FRAME_NUMBER as usize + 1 == MAX_OBJECT_FRAMES);
 const _: () = assert!(RECEIVER_CANVAS_PIXELS == 518_400);
 const _: () = assert!(size_of::<crate::Validator>() >= size_of::<crate::Terminal>());
+// The largest record gives as many objects as its count says, each with a frame and a label
+// (the derivation's figure, stated in MAX_OBJECT_STATE_BYTES's documentation).
+const _: () = assert!(
+    OBJECTS_RECORD_HEADER_BYTES + OBJECTS_RECORD_MOST_OBJECTS * (OBJECTS_RECORD_OBJECT_BYTES + 2)
+        <= OBJECTS_RECORD_MAX_BODY_BYTES
+);
+const _: () = assert!(
+    MAX_OBJECT_STATE_BYTES
+        == objects_held_bytes(
+            OBJECTS_RECORD_MOST_OBJECTS,
+            OBJECTS_RECORD_MAX_BODY_BYTES
+                - OBJECTS_RECORD_HEADER_BYTES
+                - OBJECTS_RECORD_MOST_OBJECTS * OBJECTS_RECORD_OBJECT_BYTES
+                + 2 * OBJECTS_RECORD_MOST_OBJECTS * ALLOCATION_OVERHEAD_BYTES
+        )
+);
+const _: () = assert!(MAX_LABEL_BYTES == u8::MAX as usize && OBJECTS_RECORD_MOST_FRAMES < MAX_OBJECT_FRAMES);

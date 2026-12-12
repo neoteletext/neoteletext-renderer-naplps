@@ -529,7 +529,65 @@ fn replacing_the_objects_forgets_their_animation_state() {
     assert!(!page.terminal.clear_animation(1));
 }
 
-// ----- DEC-8009: lookups by number -----------------------------------
+// ----- DEC-8009: the largest record, and lookups by number -----------------------------------
+
+/// The bytes of the largest body of the engine's `NAPLPS_OBJECTS` record: the record frame's
+/// largest body, `neoteletext_audio::MAX_FRAMED_BODY` (neoteletext-renderer-teletext,
+/// `crates/neoteletext-web/src/records/naplps_objects.rs`, `MAX_BYTES`; TODO-7749 step 9).
+/// Stated here from the engine's format, not from the renderer's figures, so that the test
+/// checks the renderer against the record.
+const RECORD_BODY_BYTES: usize = 8_184;
+/// The record's bytes before its first object: page, sub-code and generation, two bytes each,
+/// then the count and the flags (ANIM-11's table).
+const RECORD_HEADER_BYTES: usize = 8;
+/// An object's bytes in the record before its frames and label (ANIM-11's table: bytes 0 to 23).
+const RECORD_OBJECT_BYTES: usize = 24;
+/// The most objects a record gives: its one-byte count.
+const RECORD_MOST_OBJECTS: u16 = 255;
+/// The most bytes of a label the record gives: its one-byte length.
+const RECORD_MOST_LABEL_BYTES: usize = 255;
+
+/// The objects of the `NAPLPS_OBJECTS` record whose objects hold the most: as many as its count
+/// byte gives, each a macro object of one frame with a label, so that each frame and each label
+/// is an allocation of its own, and every byte the body has left in their labels.
+fn largest_record() -> Vec<Object> {
+    let mut objects: Vec<Object> = (1..=RECORD_MOST_OBJECTS)
+        .map(|number| Object { label: "l".into(), ..macro_object(number, 0x20, 0, 0) })
+        .collect();
+    let used: usize = objects.iter().map(|object| RECORD_OBJECT_BYTES + object.frames.len() + object.label.len()).sum();
+    let mut left = RECORD_BODY_BYTES - RECORD_HEADER_BYTES - used;
+    for object in &mut objects {
+        let more = left.min(RECORD_MOST_LABEL_BYTES - object.label.len());
+        object.label.push_str(&"l".repeat(more));
+        left -= more;
+    }
+    assert_eq!(left, 0, "every byte of the body is carried");
+    objects
+}
+
+#[test]
+fn the_object_bytes_admit_the_largest_record_and_refuse_one_byte_more() {
+    // DEC-8009, REQ-6531: MAX_OBJECT_STATE_BYTES is what the largest NAPLPS_OBJECTS record
+    // makes the renderer hold, states and looks included, and not a byte more.
+    let largest = largest_record();
+    assert_eq!(object_state_bytes(largest.iter()), MAX_OBJECT_STATE_BYTES);
+    let mut terminal = Terminal::new(4);
+    assert_eq!(terminal.set_objects(&largest), Ok(()));
+    for number in 1..=RECORD_MOST_OBJECTS {
+        assert!(terminal.set_animation(number, Animation { position: Some((1, 1)), ..Animation::default() }));
+        assert!(terminal.set_pointer_look(number, Look::Hover));
+    }
+    assert_eq!(terminal.objects().len(), usize::from(RECORD_MOST_OBJECTS));
+    // One more byte of label on the last object: one more byte of state.
+    let mut longer = largest.last().unwrap().clone();
+    longer.label.push('l');
+    let mut more = largest.clone();
+    *more.last_mut().unwrap() = longer.clone();
+    assert_eq!(object_state_bytes(more.iter()), MAX_OBJECT_STATE_BYTES + 1);
+    assert_eq!(Terminal::new(4).set_objects(&more), Err(Error::ObjectsTooLarge));
+    assert_eq!(terminal.replace_object(longer), Err(Error::ObjectsTooLarge));
+    assert_eq!(terminal.objects(), &largest[..], "a refused object changes nothing");
+}
 
 /// Regions of no frame and no label, numbered 1 to `count`: the objects of fewest bytes.
 fn bare_regions(count: u16) -> Vec<Object> {
