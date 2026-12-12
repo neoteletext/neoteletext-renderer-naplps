@@ -72,7 +72,7 @@ impl Surface for Discard {
 /// validator holds is a fixed state and what the stream defines, each within its limit (the
 /// macros, the copies of one while they nest, the DRCS characters and textures, a PDI's
 /// operands), and [`Validator::held_bytes`] reports it after every call, from the allocations'
-/// real sizes; it is never more than [`crate::limits::MAX_HELD_BYTES`] (1,971,304 bytes on a
+/// real sizes; it is never more than [`crate::limits::MAX_HELD_BYTES`] (4,123,997 bytes on a
 /// 64-bit target) besides the font and sets given. The tables of macros, DRCS characters and
 /// provided sets are made only when the stream defines the first of each, or the caller gives
 /// the first set, and the font and the sets are shared with the caller ([`Arc`]), so that a

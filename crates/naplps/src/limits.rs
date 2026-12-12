@@ -284,36 +284,47 @@ pub const MAX_DEFINITION_BYTES: usize = MAX_ALL_MACRO_BYTES
 /// levels; the bodies are the definitions', counted once in [`MAX_DEFINITION_BYTES`].
 /// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
 pub const MAX_MACRO_CALL_BYTES: usize = grown_vector_bytes(MAX_MACRO_DEPTH, size_of::<(u8, usize)>());
+/// The memory one object's frames and label hold, each at its length: what
+/// [`object_state_bytes`] adds for an object beyond its place in the objects' lists.
+#[must_use]
+pub fn object_parts_bytes(object: &crate::Object) -> usize {
+    let held = |length: usize| match length {
+        0 => 0,
+        length => held_allocation(length),
+    };
+    held(object.frames.len()).saturating_add(held(object.label.len()))
+}
+
+/// The memory `count` objects hold, at most, as a terminal holds them, when their frames and
+/// labels hold `parts` bytes ([`object_parts_bytes`]): the list of the objects and the list of
+/// their slots (each object's animation state and pointer look, kept in order of number), each
+/// grown by doubling, and the parts.
+#[must_use]
+pub const fn objects_held_bytes(count: usize, parts: usize) -> usize {
+    grown_vector_bytes(count, size_of::<crate::Object>())
+        .saturating_add(grown_vector_bytes(count, size_of::<crate::terminal::objects::Slot>()))
+        .saturating_add(parts)
+}
+
 /// The memory a terminal's objects and their state may hold (ANIM-6, ANIM-11): the objects,
 /// each with its frames and label at their length, and their animation states and pointer
-/// looks, at most one of each for each object, as [`object_state_bytes`] counts them. A set of
-/// objects or an object that would take them past it is refused whole
-/// ([`crate::Error::ObjectsTooLarge`]). A validator has none. REQ-7743 item 2: memory, measured
-/// as itself. It is the figure, on a 64-bit target, that the counts it replaced allowed: 64
-/// objects, each with 16 frames and a 64-byte label, with their states and looks (DEC-7745);
-/// 96 objects of one frame and no label fit it.
+/// looks, one of each for each object, as [`object_state_bytes`] counts them. A set of objects
+/// or an object that would take them past it is refused whole ([`crate::Error::ObjectsTooLarge`]).
+/// A validator has none. REQ-7743 item 2: memory, measured as itself. It is the figure, on a
+/// 64-bit target, that the counts it replaced allowed: 64 objects, each with 16 frames and a
+/// 64-byte label, with their states and looks (DEC-7745); 96 objects of one frame and no label
+/// fit it.
 pub const MAX_OBJECT_STATE_BYTES: usize = 21_088;
 
-/// The memory `objects` hold as a terminal holds them, at most: the list grown by doubling,
-/// each object's frames and label at their length, and an animation state and a pointer look
-/// for each.
+/// The memory `objects` hold as a terminal holds them, at most ([`objects_held_bytes`]): the
+/// lists grown by doubling, each object's frames and label at their length, and an animation
+/// state and a pointer look for each.
 #[must_use]
 pub fn object_state_bytes<'a>(objects: impl Iterator<Item = &'a crate::Object>) -> usize {
     let (count, parts) = objects.fold((0usize, 0usize), |(count, parts), object| {
-        let frames = match object.frames.len() {
-            0 => 0,
-            length => held_allocation(length),
-        };
-        let label = match object.label.len() {
-            0 => 0,
-            length => held_allocation(length),
-        };
-        (count.saturating_add(1), parts.saturating_add(frames).saturating_add(label))
+        (count.saturating_add(1), parts.saturating_add(object_parts_bytes(object)))
     });
-    grown_vector_bytes(count, size_of::<crate::Object>())
-        .saturating_add(parts)
-        .saturating_add(grown_vector_bytes(count, size_of::<(u16, crate::Animation)>()))
-        .saturating_add(grown_vector_bytes(count, size_of::<(u16, crate::Look)>()))
+    objects_held_bytes(count, parts)
 }
 
 /// The memory the reading of a stream holds between calls besides its definitions, at most: a
@@ -336,7 +347,7 @@ pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
 /// besides the stroke font and the provided sets its caller gives it, which
 /// [`crate::Terminal::held_bytes`] counts as given, and the canvas, which is the caller's: its
 /// own structure, [`MAX_DEFINITION_BYTES`], [`MAX_MACRO_CALL_BYTES`], [`MAX_OBJECT_STATE_BYTES`]
-/// and [`MAX_READING_STATE_BYTES`]: 1,971,304 bytes on a 64-bit target. A server counts each reader
+/// and [`MAX_READING_STATE_BYTES`]: 4,123,997 bytes on a 64-bit target. A server counts each reader
 /// at [`crate::Validator::held_bytes`], or at this figure without asking (TODO-6854).
 /// REQ-7743 item 2: the memory bound itself, derived above.
 pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()

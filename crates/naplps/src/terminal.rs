@@ -25,7 +25,7 @@ use crate::text::{self, Field, Ink, Shape};
 use crate::work::{Metered, PaidBy, Work, span};
 
 mod diagnostics;
-mod objects;
+pub(crate) mod objects;
 mod reading;
 mod validator;
 pub mod widen;

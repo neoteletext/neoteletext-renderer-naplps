@@ -15,7 +15,7 @@ use super::{FIRST_CODE, Terminal};
 use crate::Error;
 use crate::limits::{
     LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
-    object_state_bytes,
+    object_parts_bytes, object_state_bytes, objects_held_bytes,
 };
 use crate::surface::{Canvas, Rect, UnitScreenView, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
@@ -135,12 +135,34 @@ pub struct Animation {
     pub look: Look,
 }
 
+/// What the receiver holds for one object beside its definition: its animation state and the
+/// look the pointer gives it (ANIM-6), with where its definition is. The scene keeps one for each
+/// object, in order of number, so that an object, its state and its look are found by a binary
+/// search of these alone (DEC-8009): a lookup takes the same few steps among a page's most
+/// objects as among a few, whatever numbers a page chooses, and allocates nothing.
+#[derive(Clone, Copy)]
+pub(crate) struct Slot {
+    /// The object's number.
+    number: u16,
+    /// The object's place in [`Scene::objects`]. Numbers are distinct and not 0, so there are at
+    /// most 65,535 objects and every place fits.
+    index: u16,
+    /// Its animation state, if the receiver gave it one.
+    animation: Option<Animation>,
+    /// The look the pointer gives it, which a forced look overrides.
+    pointer: Look,
+}
+
 /// The objects, what is known of them, and what has changed.
 pub(super) struct Scene {
+    /// The objects in the order they were given ([`Terminal::objects`]).
     objects: Vec<Object>,
-    animations: Vec<(u16, Animation)>,
-    /// The look the pointer gives each object, which a forced look overrides.
-    pointer: Vec<(u16, Look)>,
+    /// One [`Slot`] for each object, in order of number.
+    slots: Vec<Slot>,
+    /// The bytes the objects' frames and labels hold ([`object_parts_bytes`]), kept as they
+    /// change so that replacing one object is checked against [`MAX_OBJECT_STATE_BYTES`]
+    /// without going through the others.
+    parts_bytes: usize,
     /// Pixels of the stream's canvas changed since the damage was last taken or composed.
     stream_damage: Option<Rect>,
     /// Pixels of the composed picture changed since the damage was last taken.
@@ -164,8 +186,8 @@ impl Default for Scene {
     fn default() -> Self {
         Self {
             objects: Vec::new(),
-            animations: Vec::new(),
-            pointer: Vec::new(),
+            slots: Vec::new(),
+            parts_bytes: 0,
             stream_damage: None,
             composed_damage: None,
             pending: None,
@@ -193,8 +215,18 @@ impl Scene {
             .fold(0, usize::saturating_add);
         crate::limits::vector_bytes(&self.objects)
             .saturating_add(objects)
-            .saturating_add(crate::limits::vector_bytes(&self.animations))
-            .saturating_add(crate::limits::vector_bytes(&self.pointer))
+            .saturating_add(crate::limits::vector_bytes(&self.slots))
+    }
+
+    /// The place in [`Scene::slots`] of object `number`'s slot, or where it would go.
+    fn slot_of(&self, number: u16) -> Result<usize, usize> {
+        self.slots.binary_search_by_key(&number, |slot| slot.number)
+    }
+
+    /// Object `number` and its slot.
+    fn find(&self, number: u16) -> Option<(&Object, &Slot)> {
+        let slot = self.slots.get(self.slot_of(number).ok()?)?;
+        Some((self.objects.get(usize::from(slot.index))?, slot))
     }
 
     /// The stream changed these pixels of its canvas.
@@ -229,6 +261,50 @@ impl Placed {
     /// The pixels it writes.
     fn drawn(&self) -> Option<Rect> {
         if self.content == Content::Nothing { None } else { self.rect }
+    }
+}
+
+/// An object with the animation state and looks of its slot applied.
+fn placed(object: &Object, slot: &Slot) -> Placed {
+    let animation = slot.animation.unwrap_or_default();
+    let shown = animation.shown.unwrap_or(object.shown);
+    let (x, y) = animation.position.unwrap_or((object.x, object.y));
+    let look = if animation.look == Look::Normal { slot.pointer } else { animation.look };
+    let look_code = match look {
+        Look::Normal => 0,
+        Look::Hover => object.hover,
+        Look::Pressed => object.pressed,
+        Look::Alternative => object.alternative,
+    };
+    let content = match object.kind {
+        // A hidden region is its cover; a shown one is the stream's picture, or its look.
+        ObjectKind::Region if !shown => Content::Cover(object.cover),
+        _ if !shown => Content::Nothing,
+        _ if look_code != 0 => Content::Macro(look_code),
+        ObjectKind::Region => Content::Nothing,
+        ObjectKind::Macro => {
+            // ANIM-14: a frame number beyond an object's frames shows its last.
+            let frame = usize::from(animation.frame.unwrap_or(0)).min(object.frames.len().saturating_sub(1));
+            object.frames.get(frame).map_or(Content::Nothing, |code| Content::Macro(*code))
+        }
+    };
+    let (left, top) = (i64::from(x), i64::from(y));
+    let rect = Rect::cut(
+        left,
+        top,
+        left.saturating_add(i64::from(object.width)),
+        top.saturating_add(i64::from(object.height)),
+        RASTER_WIDTH,
+        RASTER_HEIGHT,
+    );
+    Placed {
+        shown,
+        x,
+        y,
+        layer: animation.layer.unwrap_or(object.layer),
+        order: animation.order.unwrap_or(object.order),
+        content,
+        rect,
     }
 }
 
@@ -273,18 +349,32 @@ impl Terminal {
         if object_state_bytes(objects.iter()) > MAX_OBJECT_STATE_BYTES {
             return Err(Error::ObjectsTooLarge);
         }
+        // The set's bytes were checked above, so this room is within the bound.
+        let mut slots = Vec::with_capacity(objects.len());
         for (index, object) in objects.iter().enumerate() {
-            let repeated = objects.iter().take(index).any(|earlier| earlier.number == object.number);
-            if repeated || !is_valid(object) {
-                return Err(Error::Object(index));
-            }
+            let Ok(place) = u16::try_from(index) else { return Err(Error::Object(index)) };
+            slots.push(Slot { number: object.number, index: place, animation: None, pointer: Look::Normal });
+        }
+        // Sorted by number, then by place: of two objects that share a number, the later one
+        // follows the earlier and is the one that repeats it. Sorting in place allocates nothing.
+        slots.sort_unstable_by_key(|slot| (slot.number, slot.index));
+        let repeated = slots
+            .windows(2)
+            .filter_map(|pair| match pair {
+                [earlier, later] if earlier.number == later.number => Some(usize::from(later.index)),
+                _ => None,
+            })
+            .min();
+        let invalid = objects.iter().position(|object| !is_valid(object));
+        if let Some(index) = [repeated, invalid].into_iter().flatten().min() {
+            return Err(Error::Object(index));
         }
         self.damage_every_object();
         self.scene.objects = objects.to_vec();
         // Made anew, not cleared, so that no room kept from a larger set is held beyond what
-        // the new set's bytes were checked against.
-        self.scene.animations = Vec::new();
-        self.scene.pointer = Vec::new();
+        // the new set's bytes were checked against; every state and look is forgotten with it.
+        self.scene.slots = slots;
+        self.scene.parts_bytes = objects.iter().map(object_parts_bytes).fold(0, usize::saturating_add);
         self.damage_every_object();
         Ok(())
     }
@@ -312,17 +402,34 @@ impl Terminal {
         object.frames.shrink_to_fit();
         object.label.shrink_to_fit();
         let number = object.number;
-        let others = self.scene.objects.iter().filter(|existing| existing.number != number);
-        if object_state_bytes(others.chain(core::iter::once(&object))) > MAX_OBJECT_STATE_BYTES {
+        let found = self.scene.slot_of(number);
+        let (count, replaced_parts) = match found {
+            Ok(_) => (self.scene.objects.len(), self.object(number).map_or(0, object_parts_bytes)),
+            Err(_) => (self.scene.objects.len().saturating_add(1), 0),
+        };
+        let parts = self.scene.parts_bytes.saturating_sub(replaced_parts).saturating_add(object_parts_bytes(&object));
+        if objects_held_bytes(count, parts) > MAX_OBJECT_STATE_BYTES {
             return Err(Error::ObjectsTooLarge);
         }
         let before = self.placed_by_number(number);
-        match self.scene.objects.iter_mut().find(|existing| existing.number == number) {
-            Some(existing) => *existing = object,
-            None => self.scene.objects.push(object),
+        match found {
+            Ok(at) => {
+                let Some(slot) = self.scene.slots.get_mut(at) else { return Err(Error::Object(0)) };
+                slot.animation = None;
+                slot.pointer = Look::Normal;
+                let Some(existing) = self.scene.objects.get_mut(usize::from(slot.index)) else {
+                    return Err(Error::Object(0));
+                };
+                *existing = object;
+            }
+            Err(at) => {
+                // Distinct numbers other than 0 are at most 65,535, so every place fits.
+                let Ok(index) = u16::try_from(self.scene.objects.len()) else { return Err(Error::ObjectsTooLarge) };
+                self.scene.objects.push(object);
+                self.scene.slots.insert(at, Slot { number, index, animation: None, pointer: Look::Normal });
+            }
         }
-        self.scene.animations.retain(|(of, _)| *of != number);
-        self.scene.pointer.retain(|(of, _)| *of != number);
+        self.scene.parts_bytes = parts;
         self.damage_change(before, number);
         Ok(())
     }
@@ -338,52 +445,42 @@ impl Terminal {
     pub fn set_animation(&mut self, number: u16, animation: Animation) -> bool {
         // Every frame number the state's byte holds is one (MAX_FRAME_NUMBER); a frame past an
         // object's last shows its last (ANIM-14).
-        let in_range = animation.layer.is_none_or(|layer| layer < LAYERS);
-        if !in_range || self.object(number).is_none() {
+        if animation.layer.is_some_and(|layer| layer >= LAYERS) {
             return false;
         }
-        let before = self.placed_by_number(number);
-        // States are only of objects that exist, one each, so their memory is counted in the
-        // objects' (`MAX_OBJECT_STATE_BYTES`).
-        if let Some((_, slot)) = self.scene.animations.iter_mut().find(|(of, _)| *of == number) {
-            *slot = animation;
-        } else {
-            self.scene.animations.push((number, animation));
-        }
-        self.damage_change(before, number);
-        true
+        // States are only of objects that exist, one in each object's slot, so their memory is
+        // counted in the objects' (`MAX_OBJECT_STATE_BYTES`).
+        self.change_slot(number, |slot| slot.animation = Some(animation)).is_some()
     }
 
     /// Forgets the animation state of object `number`, which is then drawn as its definition
     /// says (ANIM-6, `reset`). Returns false when it had none.
     pub fn clear_animation(&mut self, number: u16) -> bool {
-        let before = self.placed_by_number(number);
-        let count = self.scene.animations.len();
-        self.scene.animations.retain(|(of, _)| *of != number);
-        self.damage_change(before, number);
-        self.scene.animations.len() != count
+        self.change_slot(number, |slot| slot.animation.take().is_some()).unwrap_or(false)
     }
 
     /// The animation state of object `number`, if it has any.
     #[must_use]
     pub fn animation(&self, number: u16) -> Option<Animation> {
-        self.scene.animations.iter().find(|(of, _)| *of == number).map(|(_, animation)| *animation)
+        self.scene.find(number).and_then(|(_, slot)| slot.animation)
     }
 
     /// Sets the look the pointer gives object `number`: hover while the pointer is in it,
     /// pressed while a button is held on it. A forced look of the animation state is drawn
     /// instead while there is one (ANIM-6). Returns false when there is no such object.
     pub fn set_pointer_look(&mut self, number: u16, look: Look) -> bool {
-        if self.object(number).is_none() {
-            return false;
-        }
-        let before = self.placed_by_number(number);
-        self.scene.pointer.retain(|(of, _)| *of != number);
-        if look != Look::Normal {
-            self.scene.pointer.push((number, look));
-        }
-        self.damage_change(before, number);
-        true
+        self.change_slot(number, |slot| slot.pointer = look).is_some()
+    }
+
+    /// Changes object `number`'s slot by `change` and notes what that changed for repainting;
+    /// `None`, changing nothing, when there is no such object.
+    fn change_slot<T>(&mut self, number: u16, change: impl FnOnce(&mut Slot) -> T) -> Option<T> {
+        let at = self.scene.slot_of(number).ok()?;
+        let before = self.placed_at(at);
+        let changed = change(self.scene.slots.get_mut(at)?);
+        let after = self.placed_at(at);
+        self.damage_between(before, after);
+        Some(changed)
     }
 
     /// The bounding rectangle of object `number` as its state stands, in raster dots, cut to the
@@ -569,71 +666,45 @@ impl Terminal {
     /// The object numbered `number`.
     #[must_use]
     pub fn object(&self, number: u16) -> Option<&Object> {
-        self.scene.objects.iter().find(|object| object.number == number)
+        self.scene.find(number).map(|(object, _)| object)
     }
 
     fn placed_by_number(&self, number: u16) -> Option<Placed> {
-        self.object(number).map(|object| self.placed(object))
+        self.scene.find(number).map(|(object, slot)| placed(object, slot))
     }
 
-    /// An object with its animation state and looks applied.
-    fn placed(&self, object: &Object) -> Placed {
-        let animation = self.animation(object.number).unwrap_or_default();
-        let shown = animation.shown.unwrap_or(object.shown);
-        let (x, y) = animation.position.unwrap_or((object.x, object.y));
-        let pointer =
-            self.scene.pointer.iter().find(|(of, _)| *of == object.number).map_or(Look::Normal, |(_, look)| *look);
-        let look = if animation.look == Look::Normal { pointer } else { animation.look };
-        let look_code = match look {
-            Look::Normal => 0,
-            Look::Hover => object.hover,
-            Look::Pressed => object.pressed,
-            Look::Alternative => object.alternative,
-        };
-        let content = match object.kind {
-            // A hidden region is its cover; a shown one is the stream's picture, or its look.
-            ObjectKind::Region if !shown => Content::Cover(object.cover),
-            _ if !shown => Content::Nothing,
-            _ if look_code != 0 => Content::Macro(look_code),
-            ObjectKind::Region => Content::Nothing,
-            ObjectKind::Macro => {
-                // ANIM-14: a frame number beyond an object's frames shows its last.
-                let frame = usize::from(animation.frame.unwrap_or(0)).min(object.frames.len().saturating_sub(1));
-                object.frames.get(frame).map_or(Content::Nothing, |code| Content::Macro(*code))
-            }
-        };
-        let (left, top) = (i64::from(x), i64::from(y));
-        let rect = Rect::cut(
-            left,
-            top,
-            left.saturating_add(i64::from(object.width)),
-            top.saturating_add(i64::from(object.height)),
-            RASTER_WIDTH,
-            RASTER_HEIGHT,
-        );
-        Placed {
-            shown,
-            x,
-            y,
-            layer: animation.layer.unwrap_or(object.layer),
-            order: animation.order.unwrap_or(object.order),
-            content,
-            rect,
-        }
+    /// The object of the slot at `at` of [`Scene::slots`], placed.
+    fn placed_at(&self, at: usize) -> Option<Placed> {
+        let slot = self.scene.slots.get(at)?;
+        self.scene.objects.get(usize::from(slot.index)).map(|object| placed(object, slot))
     }
 
     /// Every object with its state applied, in drawing order: layer, then order, then number
     /// (ANIM-12).
     fn drawing_order(&self) -> Vec<(&Object, Placed)> {
-        let mut order: Vec<(&Object, Placed)> =
-            self.scene.objects.iter().map(|object| (object, self.placed(object))).collect();
-        order.sort_by_key(|(object, placed)| (placed.layer, placed.order, object.number));
+        let mut order: Vec<(&Object, Placed)> = self
+            .scene
+            .slots
+            .iter()
+            .filter_map(|slot| {
+                let object = self.scene.objects.get(usize::from(slot.index))?;
+                Some((object, placed(object, slot)))
+            })
+            .collect();
+        // Numbers are distinct, so no two keys are equal and an unstable sort, which allocates
+        // nothing, gives the one order.
+        order.sort_unstable_by_key(|(object, placed)| (placed.layer, placed.order, object.number));
         order
     }
 
     /// Notes for repainting what object `number` wrote before a change and what it writes now.
     fn damage_change(&mut self, before: Option<Placed>, number: u16) {
         let after = self.placed_by_number(number);
+        self.damage_between(before, after);
+    }
+
+    /// Notes for repainting what an object wrote before a change and what it writes after.
+    fn damage_between(&mut self, before: Option<Placed>, after: Option<Placed>) {
         if before == after {
             return;
         }

@@ -529,6 +529,68 @@ fn replacing_the_objects_forgets_their_animation_state() {
     assert!(!page.terminal.clear_animation(1));
 }
 
+// ----- DEC-8009: lookups by number -----------------------------------
+
+/// Regions of no frame and no label, numbered 1 to `count`: the objects of fewest bytes.
+fn bare_regions(count: u16) -> Vec<Object> {
+    (1..=count).map(|number| region(number, 0, 0, 16, 16, 1)).collect()
+}
+
+/// The least time, of [`LOOKUP_RUNS`] runs, that [`LOOKUP_OPERATIONS`] operations on objects
+/// found by number take among `count` objects that each hold an animation state and a pointer
+/// look: each operation sets one object's state and reads its state and bounds back.
+fn time_lookups(count: u16) -> std::time::Duration {
+    let mut terminal = Terminal::new(4);
+    assert_eq!(terminal.set_objects(&bare_regions(count)), Ok(()));
+    for number in 1..=count {
+        assert!(terminal.set_animation(number, Animation { position: Some((1, 1)), ..Animation::default() }));
+        assert!(terminal.set_pointer_look(number, Look::Hover));
+    }
+    (0..LOOKUP_RUNS)
+        .map(|_| {
+            let start = std::time::Instant::now();
+            for operation in 0..LOOKUP_OPERATIONS {
+                // A stride prime to every count spreads the numbers over the whole set.
+                let number = (operation * LOOKUP_STRIDE % usize::from(count)) as u16 + 1;
+                let position = Some(((operation % 100) as i16, 1));
+                assert!(terminal.set_animation(number, Animation { position, ..Animation::default() }));
+                std::hint::black_box(terminal.animation(number));
+                std::hint::black_box(terminal.bounds(number));
+            }
+            start.elapsed()
+        })
+        .min()
+        .unwrap()
+}
+
+/// Operations a run of [`time_lookups`] makes.
+const LOOKUP_OPERATIONS: usize = 4_096;
+/// Runs of [`time_lookups`], of which the quickest is taken, so that another process taking the
+/// processor does not decide the comparison.
+const LOOKUP_RUNS: usize = 7;
+/// The step between the object numbers [`time_lookups`] takes: a prime above every count.
+const LOOKUP_STRIDE: usize = 7_919;
+/// The fewest objects [`time_lookups`] is timed on.
+const FEW_OBJECTS: u16 = 16;
+/// How much longer an operation may take among the most objects than among
+/// [`FEW_OBJECTS`]: a lookup by number may grow no faster than a binary search's halvings,
+/// 4 among 16 and under 9 among 512, and the rest of an operation does not grow at all.
+const MOST_LOOKUP_GROWTH: u32 = 2;
+
+#[test]
+fn an_operation_on_an_object_costs_the_same_however_many_objects_there_are() {
+    // DEC-8009: the renderer finds an object, its animation state and its pointer look by its
+    // number without going through the others.
+    let regions = bare_regions(u16::MAX);
+    let most = (1..=regions.len())
+        .take_while(|count| object_state_bytes(regions[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
+        .count() as u16;
+    let few = time_lookups(FEW_OBJECTS);
+    let many = time_lookups(most);
+    println!("{LOOKUP_OPERATIONS} operations: {few:?} among {FEW_OBJECTS} objects, {many:?} among {most}");
+    assert!(many <= few * MOST_LOOKUP_GROWTH, "{many:?} among {most} objects against {few:?} among {FEW_OBJECTS}");
+}
+
 // ----- ANIM-12: layers and order -------------------------------------------------------------
 
 #[test]
