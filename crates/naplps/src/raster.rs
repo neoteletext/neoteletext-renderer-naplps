@@ -432,22 +432,21 @@ fn circle(a: Point, b: Point, c: Point) -> Option<(Point, i64)> {
     Some((Point::new(i32::try_from(ux).ok()?, i32::try_from(uy).ok()?), i64::try_from(radius).ok()?))
 }
 
-/// Integer square root, rounded down.
-#[allow(
-    clippy::arithmetic_side_effects,
-    reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; circle construction uses i128; no operation here can overflow"
-)]
+/// Integer square root, rounded down; 0 for a value below zero.
+///
+/// The ellipse outline takes one for each column and row it walks, so its cost sets what a
+/// circle costs. Newton's iteration from the value itself took about half the value's bit length
+/// in 128-bit divisions, some forty for a circle of a hundred pixels, which made a circle's
+/// outline cost tens of times the work it is paid for (the Reef Minute page of December 2026);
+/// the library's root gives the same floor without dividing, in 64 bits when the value fits.
 fn isqrt(value: i128) -> i128 {
     if value <= 0 {
         return 0;
     }
-    let mut x = value;
-    let mut y = (x + 1) / 2;
-    while y < x {
-        x = y;
-        y = i128::midpoint(x, value / x);
+    match u64::try_from(value) {
+        Ok(narrow) => i128::from(narrow.isqrt()),
+        Err(_) => value.isqrt(),
     }
-    x
 }
 
 /// Which side of the line from `a` to `c` a point lies on: the sign of the cross product.
