@@ -437,6 +437,7 @@ fn fill_scanlines(
     let half = 0; // pixel centres sit on whole multiples of SUBPIXELS
     let mut crossings: Vec<i64> = Vec::new();
     for row in top..=bottom {
+        let Some(open) = surface.row_span(row) else { continue };
         let centre = i64::from(row) * SUBPIXELS + half;
         if !surface.spend(edges) {
             return false;
@@ -454,8 +455,8 @@ fn fill_scanlines(
         crossings.sort_unstable();
         for pair in crossings.chunks(2) {
             if let [left, right] = pair {
-                let first = (left + SUBPIXELS - 1).div_euclid(SUBPIXELS).max(i64::from(clip.left));
-                let last = (right - 1).div_euclid(SUBPIXELS).min(i64::from(clip.right));
+                let first = (left + SUBPIXELS - 1).div_euclid(SUBPIXELS).max(i64::from(open.0));
+                let last = (right - 1).div_euclid(SUBPIXELS).min(i64::from(open.1));
                 if !surface.spend(span(first, last)) {
                     return false;
                 }
@@ -674,6 +675,8 @@ pub(crate) fn arc(
         let left = ((ellipse.centre.0 - ellipse.rx).div_euclid(SUBPIXELS)).max(i64::from(clip.left));
         let right = ((ellipse.centre.0 + ellipse.rx).div_euclid(SUBPIXELS) + 1).min(i64::from(clip.right));
         for row in top..=bottom {
+            let Some(open) = surface.row_span(clamp_i32(row)) else { continue };
+            let (left, right) = (left.max(i64::from(open.0)), right.min(i64::from(open.1)));
             if !surface.spend(span(left, right)) {
                 return;
             }

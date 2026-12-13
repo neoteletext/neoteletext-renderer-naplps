@@ -19,8 +19,8 @@ use naplps::limits::{
     RECEIVER_CANVAS_WIDTH, WORK_CAP, WORK_PER_BYTE,
 };
 use naplps::{
-    BitmapSet, Canvas, Event, Object, ObjectKind, Refusal, StrokeFont, TELETEXT_SET_COUNT, Terminal, UnitScreenView,
-    Validator,
+    Animation, BitmapSet, Canvas, Event, Object, ObjectKind, Refusal, StrokeFont, TELETEXT_SET_COUNT, Terminal,
+    UnitScreenView, Validator,
 };
 
 /// The colour map's bits: 16 entries, as the sample pages use.
@@ -290,6 +290,119 @@ fn composing_objects_that_fill_the_screen_is_bounded() {
     let budget = Duration::from_nanos(MAX_COMPOSE_WORK * 100) * if cfg!(debug_assertions) { 15 } else { 1 };
     println!("{fitting} objects of 512 whole-screen fills each composed in {elapsed:?} (budget {budget:?})");
     assert!(elapsed < budget, "composed in {elapsed:?}, over {budget:?}");
+}
+
+/// SET & ARC (OUTLINED) or (FILLED) (ANSI X3.110-1983 section 5.3.3.3), with one step: the
+/// whole circle whose diameter runs from the start by the step.
+const SET_ARC_OUTLINED: u8 = 0x2E;
+/// See [`SET_ARC_OUTLINED`].
+const SET_ARC_FILLED: u8 = 0x2F;
+/// The second macro the tests define.
+const SECOND_MACRO: u8 = 0x21;
+
+/// DEF MACRO `name` holding SO (an object's macro starts in a fresh state, with the text set in
+/// use), a whole-screen fill, then circles drawn outlined and filled, each a
+/// twentieth of the unit screen across (48 pixels on 960 by 540, the size of the Reef Minute
+/// page's bubbles and pearls), in a grid over the screen: the picture behind that page's
+/// moving objects.
+fn macro_of_a_reef(name: u8) -> Vec<u8> {
+    /// The circles' diameter in 1/256 of the unit screen.
+    const DIAMETER: u8 = 13;
+    let mut bytes = vec![DEF_MACRO, name, SO];
+    bytes.extend(fill());
+    for opcode in [SET_ARC_OUTLINED, SET_ARC_FILLED] {
+        for row in 0..8_u8 {
+            for column in 0..16_u8 {
+                bytes.push(opcode);
+                bytes.extend(pair(column * 16, row * 16));
+                bytes.extend(pair(DIAMETER, 0));
+            }
+        }
+    }
+    bytes.push(END);
+    bytes
+}
+
+/// An object of macro `frame`, `width` by `height` raster dots at (`x`, `y`) on `layer`.
+fn macro_object(number: u16, frame: u8, layer: u8, (x, y): (i16, i16), (width, height): (u16, u16)) -> Object {
+    Object {
+        number,
+        kind: ObjectKind::Macro,
+        shown: true,
+        detectable: false,
+        layer,
+        order: 0,
+        x,
+        y,
+        width,
+        height,
+        origin_x: 0,
+        origin_y: 0,
+        cover: 0,
+        hover: 0,
+        pressed: 0,
+        alternative: 0,
+        frames: vec![frame],
+        label: String::new(),
+    }
+}
+
+/// ANIM-4, and the Reef Minute page (neoteletext-channel-naplpsdemo page 108, December 2026),
+/// which held the browser's decoder at a whole processor: two small objects moving at opposite
+/// corners of the picture, over an object of the whole raster, cost what their corners changed,
+/// not the whole object again. Damage was one rectangle, the union of every change, so two
+/// corners made it the whole picture and every object was drawn again whole; and a primitive
+/// was paid for whole however little of it the repaint reached. The composing after the move
+/// must cost well under the first, whole one, and show what composing whole shows.
+#[test]
+fn small_objects_moving_far_apart_cost_what_they_changed() {
+    /// The moving objects' side, in raster dots, and how far each moves.
+    const SIDE: u16 = 16;
+    const STEP: i16 = 4;
+    /// The move may cost at most a quarter of composing whole. Measured on 13 December 2026:
+    /// 162,471 units against 979,371, a sixth, the rest being the circles' outlines, walked
+    /// within the rectangle holding both corners; before damage was kept as rectangles apart
+    /// and drawing was clipped early, 1,511,724 against 1,510,968, all of it.
+    const MOST_SHARE: u64 = 4;
+    let far_corner = |side: u16| {
+        (
+            i16::try_from(RASTER_WIDTH).unwrap() - i16::try_from(side).unwrap(),
+            i16::try_from(RASTER_HEIGHT).unwrap() - i16::try_from(side).unwrap(),
+        )
+    };
+    let mut stream = vec![SO];
+    stream.extend(macro_of_a_reef(MACRO));
+    stream.extend([DEF_MACRO, SECOND_MACRO, SO]);
+    stream.extend(fill());
+    stream.push(END);
+    let mut canvas = receiver_canvas();
+    let mut terminal = Terminal::new(PALETTE_BITS);
+    terminal.feed(&mut canvas, &stream);
+    terminal.finish(&mut canvas);
+    let raster = (u16::try_from(RASTER_WIDTH).unwrap(), u16::try_from(RASTER_HEIGHT).unwrap());
+    terminal
+        .set_objects(&[
+            macro_object(1, MACRO, 1, (0, 0), raster),
+            macro_object(2, SECOND_MACRO, 2, (0, 0), (SIDE, SIDE)),
+            macro_object(3, SECOND_MACRO, 2, far_corner(SIDE), (SIDE, SIDE)),
+        ])
+        .unwrap();
+    let mut presented = receiver_canvas();
+    terminal.compose(&canvas, &mut presented).unwrap();
+    let (whole, stopped) = terminal.compose_work();
+    assert!(!stopped, "the whole picture was composed within the allowance");
+    let (corner_x, corner_y) = far_corner(SIDE);
+    for (number, position) in [(2, (STEP, STEP)), (3, (corner_x - STEP, corner_y - STEP))] {
+        assert!(terminal.set_animation(number, Animation { position: Some(position), ..Animation::default() }));
+    }
+    terminal.compose(&canvas, &mut presented).unwrap();
+    let (moved, _) = terminal.compose_work();
+    println!("composing whole: {whole} units; after the two corners moved: {moved} units");
+    assert!(moved * MOST_SHARE < whole, "the move cost {moved} units, not under 1/{MOST_SHARE} of {whole}");
+    let mut recomposed = receiver_canvas();
+    terminal.invalidate();
+    terminal.compose(&canvas, &mut recomposed).unwrap();
+    assert!(presented == recomposed, "composing by damage shows what composing whole shows");
 }
 
 /// A receiver's terminal: the repository's stroke font and a stand-in for each provided set, of

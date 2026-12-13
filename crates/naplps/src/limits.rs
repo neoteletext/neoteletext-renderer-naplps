@@ -149,6 +149,15 @@ pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// REQ-7743 item 2, measured (above). On oldvga (6 December 2026, release build, load 0.01 to
 /// 0.35 on its 4 threads) the 96 objects compose in 191 milliseconds.
 pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
+/// The rectangles of damage composing keeps apart (ANIM-4). Damage was one rectangle, the
+/// union of every change: on the Reef Minute page (neoteletext-channel-naplpsdemo page 108,
+/// December 2026) some 21 objects change at each composing, spread over the picture, and their
+/// union averaged 282,196 pixels of the 518,400 while the rectangles they changed held 55,945,
+/// so every object of the picture was drawn again at every composing. Kept apart, only what
+/// reaches a changed rectangle is drawn there. More rectangles than these are joined, each to
+/// the one it grows least, so damage still holds every change; the figure was chosen by
+/// replaying that page's composings (`tests/replay.rs`) on oldvga, 13 December 2026: with 1 rectangle, the single one damage had been, 13.0 ms and 424,751 units a composing; with 4, 11.7 ms and 386,675; with 16, 11.3 ms and 360,617; with 32, 11.2 ms and 355,347.
+pub const DAMAGE_AREAS: usize = 16;
 /// Work units each byte a macro expands to costs, paid from the stream's allowance (or, in an
 /// object's macro, from [`MAX_COMPOSE_WORK`]) before the byte is processed: what bounds macro
 /// expansion, which 16 levels of nesting would otherwise make exponential in the stream's

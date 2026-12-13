@@ -109,6 +109,9 @@ impl Surface for Metered<'_> {
     fn clip(&self) -> crate::surface::Clip {
         self.surface.clip()
     }
+    fn row_span(&self, row: i32) -> Option<(i32, i32)> {
+        self.surface.row_span(row)
+    }
     fn fill_all(&mut self, entry: u8) {
         if self.spend(area(&*self.surface)) {
             self.surface.fill_all(entry);
@@ -157,6 +160,9 @@ impl Surface for PaidBy<'_> {
     }
     fn clip(&self) -> crate::surface::Clip {
         self.surface.clip()
+    }
+    fn row_span(&self, row: i32) -> Option<(i32, i32)> {
+        self.surface.row_span(row)
     }
     fn fill_all(&mut self, entry: u8) {
         if self.spend(area(&*self.surface)) {

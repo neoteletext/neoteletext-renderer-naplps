@@ -550,6 +550,12 @@ pub(crate) trait Surface {
     fn clip(&self) -> Clip {
         Clip { left: 0, top: 0, right: self.width().saturating_sub(1), bottom: self.height().saturating_sub(1) }
     }
+    /// The first and last columns of row `row` a drawing may write, or `None` for none: within
+    /// [`Surface::clip`], and narrower where only parts of it are being repainted.
+    fn row_span(&self, row: i32) -> Option<(i32, i32)> {
+        let clip = self.clip();
+        (clip.top..=clip.bottom).contains(&row).then_some((clip.left, clip.right))
+    }
     /// Sets every pixel (clear screen, and RESET's clearing of the display).
     fn fill_all(&mut self, entry: u8) {
         for y in 0..self.height() {
@@ -569,7 +575,11 @@ pub(crate) struct Window<'a> {
     pub(crate) canvas: &'a mut Canvas,
     /// The move across and down, in sub-pixels of the canvas ([`raster_shift`]).
     pub(crate) shift: (i64, i64),
+    /// The rectangle holding every area.
     pub(crate) clip: Rect,
+    /// The rectangles of the canvas being repainted, inside `clip`, which do not overlap: only
+    /// their pixels are written.
+    pub(crate) areas: &'a [Rect],
 }
 
 impl Surface for Window<'_> {
@@ -594,7 +604,7 @@ impl Surface for Window<'_> {
     fn put(&mut self, x: i32, y: i32, entry: u8) {
         let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else { return };
         for (column, row) in self.canvas.dot_pixels(x, y) {
-            if self.clip.contains(column, row) {
+            if self.clip.contains(column, row) && self.areas.iter().any(|area| area.contains(column, row)) {
                 self.canvas.set(column, row, entry);
             }
         }
@@ -620,12 +630,33 @@ impl Surface for Window<'_> {
             bottom: within(self.clip.bottom().saturating_sub(1)).min(whole.bottom),
         }
     }
+    /// The columns of the areas row `row` crosses, from the leftmost to the rightmost.
+    fn row_span(&self, row: i32) -> Option<(i32, i32)> {
+        let clip = Surface::clip(self);
+        if !(clip.top..=clip.bottom).contains(&row) {
+            return None;
+        }
+        let dot = self.canvas.dot;
+        let to_canvas = |value: i32| u32::try_from(value).unwrap_or(0).saturating_mul(dot.max(1));
+        let within = |value: u32| i32::try_from(value.checked_div(dot).unwrap_or(value)).unwrap_or(i32::MAX);
+        // The drawing's row covers canvas rows from `first` for one dot.
+        let first = to_canvas(row);
+        let last = first.saturating_add(dot.max(1)).saturating_sub(1);
+        let crossed = self.areas.iter().filter(|area| area.y <= last && first < area.bottom());
+        let (left, right) = crossed.fold(None, |span: Option<(u32, u32)>, area| {
+            let (left, right) = (area.x, area.right().saturating_sub(1));
+            Some(span.map_or((left, right), |(from, to)| (from.min(left), to.max(right))))
+        })?;
+        Some((within(left).max(clip.left), within(right).min(clip.right)))
+    }
     fn fill_all(&mut self, entry: u8) {
         // Only the rectangle can be written, so only it is visited: an object's clear screen
         // costs its rectangle and not the picture.
-        for y in self.clip.y..self.clip.bottom() {
-            for x in self.clip.x..self.clip.right() {
-                self.canvas.set(x, y, entry);
+        for area in self.areas {
+            for y in area.y..area.bottom() {
+                for x in area.x..area.right() {
+                    self.canvas.set(x, y, entry);
+                }
             }
         }
     }

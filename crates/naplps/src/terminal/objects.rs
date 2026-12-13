@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use super::{FIRST_CODE, Terminal};
 use crate::Error;
 use crate::limits::{
-    LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
-    object_parts_bytes, object_state_bytes, objects_held_bytes,
+    DAMAGE_AREAS, LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT,
+    RASTER_WIDTH, object_parts_bytes, object_state_bytes, objects_held_bytes,
 };
 use crate::surface::{Canvas, Rect, UnitScreenView, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
@@ -24,6 +24,63 @@ use crate::work::Work;
 const LAST_CODE: u8 = 0x7F;
 /// The lowest layer an object's definition may name: layer 0 is the stream's picture (ANIM-11).
 const FIRST_OBJECT_LAYER: u8 = 1;
+
+/// Damage as at most [`DAMAGE_AREAS`] rectangles, no two of which overlap.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Damage {
+    areas: [Option<Rect>; DAMAGE_AREAS],
+}
+
+impl Damage {
+    /// Adds `rect`, joined with every area it overlaps; with no room left, joined to the area
+    /// it grows least.
+    pub(super) fn add(&mut self, rect: Option<Rect>) {
+        let Some(mut rect) = rect else { return };
+        loop {
+            // Every area the rectangle overlaps becomes part of it, until it overlaps none.
+            let mut grew = false;
+            for slot in &mut self.areas {
+                if let Some(area) = *slot
+                    && area.intersection(&rect).is_some()
+                {
+                    rect = rect.union(&area);
+                    *slot = None;
+                    grew = true;
+                }
+            }
+            if !grew {
+                break;
+            }
+        }
+        if let Some(free) = self.areas.iter_mut().find(|slot| slot.is_none()) {
+            *free = Some(rect);
+            return;
+        }
+        let growth = |area: &Rect| area.union(&rect).area().saturating_sub(area.area());
+        let nearest = self
+            .areas
+            .iter()
+            .enumerate()
+            .filter_map(|(index, slot)| slot.map(|area| (growth(&area), index)))
+            .min()
+            .map(|(_, index)| index);
+        if let Some(slot) = nearest.and_then(|index| self.areas.get_mut(index))
+            && let Some(area) = slot.take()
+        {
+            self.add(Some(area.union(&rect)));
+        }
+    }
+
+    /// The rectangle holding every area.
+    pub(super) fn bounds(&self) -> Option<Rect> {
+        self.areas.iter().fold(None, |all, area| join(all, *area))
+    }
+
+    /// The areas.
+    pub(super) fn areas(&self) -> impl Iterator<Item = Rect> + '_ {
+        self.areas.iter().flatten().copied()
+    }
+}
 
 /// What an object is (ANIM-11, the record's kind byte).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,7 +229,7 @@ pub(super) struct Scene {
     pending: Option<Rect>,
     /// The same for what objects changed, in raster dots (ANIM-11, RAS-4), which only
     /// [`Terminal::compose`]'s canvas turns into its own pixels ([`Rect::on_canvas`]).
-    object_pending: Option<Rect>,
+    object_pending: Damage,
     /// Nothing has been composed yet, or the caller asked for everything again.
     whole: bool,
     /// A macro, a DRCS character, a texture or the font changed, so every macro object may
@@ -192,7 +249,7 @@ impl Default for Scene {
             composed_damage: None,
             pending: None,
             compose_work: Work::with(MAX_COMPOSE_WORK),
-            object_pending: None,
+            object_pending: Damage::default(),
             whole: true,
             definitions_changed: false,
         }
@@ -532,26 +589,39 @@ impl Terminal {
         self.scene.whole = true;
     }
 
-    /// The rectangle [`Terminal::compose`] would repaint on `presented` now, or `None` when the
-    /// composed picture is up to date. A caller pacing its repaints (the browser's repaint meter,
-    /// REQ-7617) reads it before composing; damage left for a later tick merges into one
-    /// rectangle (ANIM-16).
+    /// The rectangle holding all [`Terminal::compose`] would repaint on `presented` now, or
+    /// `None` when the composed picture is up to date. A caller pacing its repaints (the
+    /// browser's repaint meter, REQ-7617) reads it before composing; damage left for a later tick
+    /// is kept with the rest (ANIM-16).
     #[must_use]
     pub fn pending(&self, presented: &Canvas) -> Option<Rect> {
+        self.pending_areas(presented).bounds()
+    }
+
+    /// What [`Terminal::compose`] would repaint on `presented` now, in its pixels.
+    fn pending_areas(&self, presented: &Canvas) -> Damage {
         let whole = presented.whole();
+        let mut areas = Damage::default();
         if self.scene.whole {
-            return Some(whole);
+            areas.add(Some(whole));
+            return areas;
         }
-        let mut objects = self.scene.object_pending;
+        let on_canvas = |rect: Rect| {
+            rect.on_canvas(presented.width(), presented.height(), presented.view())
+                .and_then(|rect| rect.intersection(&whole))
+        };
+        areas.add(self.scene.pending.and_then(|rect| rect.intersection(&whole)));
+        for area in self.scene.object_pending.areas() {
+            areas.add(on_canvas(area));
+        }
         if self.scene.definitions_changed {
             for (object, placed) in self.drawing_order() {
                 if object.kind == ObjectKind::Macro || matches!(placed.content, Content::Macro(_)) {
-                    objects = join(objects, placed.drawn());
+                    areas.add(placed.drawn().and_then(on_canvas));
                 }
             }
         }
-        let objects = objects.and_then(|rect| rect.on_canvas(presented.width(), presented.height(), presented.view()));
-        join(self.scene.pending, objects).and_then(|rect| rect.intersection(&whole))
+        areas
     }
 
     /// Composes the stream's picture, `background`, and the objects into `presented`, a canvas
@@ -573,15 +643,15 @@ impl Terminal {
         {
             return Err(Error::CanvasSize);
         }
-        let Some(area) = self.pending(presented) else { return Ok(None) };
+        let areas = self.pending_areas(presented);
+        let Some(bounds) = areas.bounds() else { return Ok(None) };
         let whole = core::mem::take(&mut self.scene.whole);
         self.scene.pending = None;
-        self.scene.object_pending = None;
+        self.scene.object_pending = Damage::default();
         self.scene.definitions_changed = false;
         // What the stream changed is inside the area and reaches the picture by this copy.
         self.scene.stream_damage = None;
         let _ = presented.take_written();
-        presented.copy_from(background, area);
         let order: Vec<(Placed, i16, i16)> = self
             .drawing_order()
             .into_iter()
@@ -591,18 +661,31 @@ impl Terminal {
         // TODO-6844: every object's drawing in this composing is paid for from one allowance,
         // so that a page of many objects whose macros fill the screen costs a bounded time.
         let mut work = Work::with(MAX_COMPOSE_WORK);
+        // Every area is filled from the background, then each object reaching into any of them
+        // is drawn once, writing only inside the areas it reaches: an object far from every
+        // change is not drawn at all, and one reaching several areas costs the rectangle that
+        // holds them, not its whole drawing again for each.
+        let areas: Vec<Rect> = areas.areas().collect();
+        for area in &areas {
+            presented.copy_from(background, *area);
+        }
+        let mut reached: Vec<Rect> = Vec::with_capacity(areas.len());
         for (placed, origin_x, origin_y) in order {
-            let on_canvas = placed.rect.and_then(|rect| rect.on_canvas(width, height, view));
-            let Some(clip) = on_canvas.and_then(|rect| rect.intersection(&area)) else { continue };
+            let Some(on_canvas) = placed.rect.and_then(|rect| rect.on_canvas(width, height, view)) else { continue };
+            reached.clear();
+            reached.extend(areas.iter().filter_map(|area| on_canvas.intersection(area)));
+            let Some(clip) = reached.iter().fold(None, |all, area| join(all, Some(*area))) else { continue };
             match placed.content {
                 Content::Nothing => {}
                 Content::Cover(entry) => {
-                    if !work.spend(clip.area()) {
-                        continue;
-                    }
-                    for y in clip.y..clip.bottom() {
-                        for x in clip.x..clip.right() {
-                            presented.set(x, y, entry);
+                    for area in &reached {
+                        if !work.spend(area.area()) {
+                            break;
+                        }
+                        for y in area.y..area.bottom() {
+                            for x in area.x..area.right() {
+                                presented.set(x, y, entry);
+                            }
                         }
                     }
                 }
@@ -611,13 +694,13 @@ impl Terminal {
                     let across = i64::from(placed.x).saturating_sub(i64::from(origin_x));
                     let down = i64::from(placed.y).saturating_sub(i64::from(origin_y));
                     let shift = raster_shift(across, down, width, height, view);
-                    self.draw_macro(&mut Window { canvas: presented, shift, clip }, code, &mut work);
+                    self.draw_macro(&mut Window { canvas: presented, shift, clip, areas: &reached }, code, &mut work);
                 }
             }
         }
         self.scene.compose_work = work;
         // A canvas composed into for the first time holds nothing the caller has seen.
-        let changed = if whole { Some(area) } else { presented.take_written() };
+        let changed = if whole { Some(bounds) } else { presented.take_written() };
         let _ = presented.take_written();
         self.scene.composed_damage = join(self.scene.composed_damage, changed);
         Ok(changed)
@@ -709,12 +792,14 @@ impl Terminal {
             return;
         }
         for placed in [before, after].into_iter().flatten() {
-            self.scene.object_pending = join(self.scene.object_pending, placed.drawn());
+            self.scene.object_pending.add(placed.drawn());
         }
     }
 
     fn damage_every_object(&mut self) {
-        let drawn = self.drawing_order().into_iter().fold(None, |all, (_, placed)| join(all, placed.drawn()));
-        self.scene.object_pending = join(self.scene.object_pending, drawn);
+        let drawn: Vec<Option<Rect>> = self.drawing_order().into_iter().map(|(_, placed)| placed.drawn()).collect();
+        for rect in drawn {
+            self.scene.object_pending.add(rect);
+        }
     }
 }
