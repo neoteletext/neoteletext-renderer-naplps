@@ -226,48 +226,109 @@ pub(crate) fn polyline(
     }
 }
 
-/// The colour a fill gives the pixel at (`x`, `y`), if any (section 5.3.2.4.4): hatching is one
-/// pel wide and one pel apart, registered to the screen origin; a mask is scaled to the mask size
-/// and tiled from the origin; mask bits that are clear, and hatching gaps, take the background
-/// colour in mode 2 and are left alone otherwise.
-#[allow(
-    clippy::arithmetic_side_effects,
-    reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; circle construction uses i128; no operation here can overflow"
-)]
-pub(crate) fn fill_colour(surface: &dyn Surface, style: &Style, masks: &Masks, x: i32, y: i32) -> Option<u8> {
-    let (pel_w, pel_h) = hatch_pixels(surface, style.pel);
-    let from_bottom = surface.height().saturating_sub(1).saturating_sub(y);
-    // Section 5.3.2.4.4: "if the logical pel size is (0,0), solid texture patterns will always be
-    // drawn" for the predefined patterns.
-    let zero_pel = style.pel.x == 0 && style.pel.y == 0;
-    let on = match style.fill {
-        FillPattern::Solid => true,
-        FillPattern::Vertical | FillPattern::Horizontal | FillPattern::Cross if zero_pel => true,
-        FillPattern::Vertical => (x / pel_w) % 2 == 0,
-        FillPattern::Horizontal => (from_bottom / pel_h) % 2 == 0,
-        FillPattern::Cross => (x / pel_w) % 2 == 0 || (from_bottom / pel_h) % 2 == 0,
-        FillPattern::Mask(index) => {
-            let Some(Some(mask)) = masks.get(usize::from(index)) else {
-                return style.background;
-            };
-            let (xn, xd) = surface.scale_x();
-            let (yn, yd) = surface.scale_y();
-            let width = i64::from(to_pixels_up_at(style.mask_size.x, xn, xd).max(1));
-            let height = i64::from(to_pixels_up_at(style.mask_size.y, yn, yd).max(1));
-            let mut mx = i64::from(x).rem_euclid(width);
-            let mut my = i64::from(from_bottom).rem_euclid(height);
-            if style.mask_size.x < 0 {
-                mx = width - 1 - mx;
+/// A fill's colours over one shape (section 5.3.2.4.4): hatching is one pel wide and one pel
+/// apart, registered to the screen origin; a mask is scaled to the mask size and tiled from the
+/// origin; mask bits that are clear, and hatching gaps, take the background colour in mode 2 and
+/// are left alone otherwise.
+///
+/// What depends only on the surface and the attributes (the hatch bands, the mask's size in
+/// pixels, the pel brush) is worked out once for the shape: worked out again for every pixel,
+/// with its divisions and the surface's scale, it was a third of the time the Reef Minute
+/// page's objects took to draw (December 2026).
+pub(crate) struct Fill<'a> {
+    style: &'a Style,
+    /// The pattern in force, with the mask it names when it names one.
+    pattern: Pattern<'a>,
+    /// The surface's last line, from which hatching is registered.
+    last_line: i32,
+    /// The pel brush's width and height in pixels ([`pel_pixels`]), with which edges are stroked.
+    brush: (i32, i32),
+}
+
+/// What a fill draws each pixel by.
+enum Pattern<'a> {
+    /// Every pixel in the drawing colour: solid, or a hatch with a zero pel.
+    Solid,
+    /// Hatching in bands of these pixels across and down.
+    Vertical(i32),
+    Horizontal(i32),
+    Cross(i32, i32),
+    /// A programmable mask scaled to this many pixels across and down, mirrored when the mask
+    /// size's sign is negative.
+    Mask {
+        mask: &'a Mask,
+        width: i64,
+        height: i64,
+        mirror_x: bool,
+        mirror_y: bool,
+    },
+    /// A mask that is not defined: the background colour, or nothing.
+    Undefined,
+}
+
+impl<'a> Fill<'a> {
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; no operation here can overflow"
+    )]
+    pub(crate) fn new(surface: &dyn Surface, style: &'a Style, masks: &'a Masks) -> Self {
+        let (pel_w, pel_h) = hatch_pixels(surface, style.pel);
+        // Section 5.3.2.4.4: "if the logical pel size is (0,0), solid texture patterns will
+        // always be drawn" for the predefined patterns.
+        let zero_pel = style.pel.x == 0 && style.pel.y == 0;
+        let pattern = match style.fill {
+            FillPattern::Solid => Pattern::Solid,
+            FillPattern::Vertical | FillPattern::Horizontal | FillPattern::Cross if zero_pel => Pattern::Solid,
+            FillPattern::Vertical => Pattern::Vertical(pel_w),
+            FillPattern::Horizontal => Pattern::Horizontal(pel_h),
+            FillPattern::Cross => Pattern::Cross(pel_w, pel_h),
+            FillPattern::Mask(index) => match masks.get(usize::from(index)) {
+                Some(Some(mask)) => {
+                    let (xn, xd) = surface.scale_x();
+                    let (yn, yd) = surface.scale_y();
+                    Pattern::Mask {
+                        mask,
+                        width: i64::from(to_pixels_up_at(style.mask_size.x, xn, xd).max(1)),
+                        height: i64::from(to_pixels_up_at(style.mask_size.y, yn, yd).max(1)),
+                        mirror_x: style.mask_size.x < 0,
+                        mirror_y: style.mask_size.y < 0,
+                    }
+                }
+                _ => Pattern::Undefined,
+            },
+        };
+        Self { style, pattern, last_line: surface.height().saturating_sub(1), brush: pel_pixels(surface, style.pel) }
+    }
+
+    /// The colour the fill gives the pixel at (`x`, `y`), if any.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; band and mask sizes are at least one; no operation here can overflow"
+    )]
+    pub(crate) fn colour(&self, x: i32, y: i32) -> Option<u8> {
+        let from_bottom = self.last_line.saturating_sub(y);
+        let on = match self.pattern {
+            Pattern::Solid => true,
+            Pattern::Vertical(pel_w) => (x / pel_w) % 2 == 0,
+            Pattern::Horizontal(pel_h) => (from_bottom / pel_h) % 2 == 0,
+            Pattern::Cross(pel_w, pel_h) => (x / pel_w) % 2 == 0 || (from_bottom / pel_h) % 2 == 0,
+            Pattern::Undefined => return self.style.background,
+            Pattern::Mask { mask, width, height, mirror_x, mirror_y } => {
+                let mut mx = i64::from(x).rem_euclid(width);
+                let mut my = i64::from(from_bottom).rem_euclid(height);
+                if mirror_x {
+                    mx = width - 1 - mx;
+                }
+                if mirror_y {
+                    my = height - 1 - my;
+                }
+                let bx = mx.saturating_mul(i64::from(mask.width())) / width;
+                let by = i64::from(mask.height()) - 1 - my.saturating_mul(i64::from(mask.height())) / height;
+                mask.bit(bx, by)
             }
-            if style.mask_size.y < 0 {
-                my = height - 1 - my;
-            }
-            let bx = mx.saturating_mul(i64::from(mask.width())) / width;
-            let by = i64::from(mask.height()) - 1 - my.saturating_mul(i64::from(mask.height())) / height;
-            mask.bit(bx, by)
-        }
-    };
-    if on { Some(style.colour) } else { style.background }
+        };
+        if on { Some(self.style.colour) } else { self.style.background }
+    }
 }
 
 /// The outline colour of a filled object: black in modes 0 and 1, the background in mode 2
@@ -280,13 +341,14 @@ pub(crate) fn outline_colour(style: &Style) -> u8 {
 pub(crate) fn polygon_filled(surface: &mut dyn Surface, style: &Style, masks: &Masks, points: &[Point]) {
     let points = points.get(..points.len().min(MAX_VERTICES)).unwrap_or(&[]);
     let vertices: Vec<(i64, i64)> = points.iter().map(|point| subpixel_of(surface, *point)).collect();
-    if !fill_scanlines(surface, style, masks, &vertices, &|_, _| true) {
+    let fill = Fill::new(surface, style, masks);
+    if !fill_scanlines(surface, &fill, &vertices, &|_, _| true) {
         return;
     }
     // PP3 strokes a filled object's edge with the logical pel in the fill's own colours, so a
     // fill reaches pel - 1 pixels further right and up (a 3-pixel pel: filled rectangles end 3
     // pixels right of and above the corner's pixel, measured against the oracle's captures).
-    if fill_edge(surface, style, masks, points, true) && style.highlight {
+    if fill_edge(surface, &fill, points, true) && style.highlight {
         polyline(surface, style, points, true, outline_colour(style), true);
     }
 }
@@ -297,7 +359,7 @@ pub(crate) fn polygon_filled(surface: &mut dyn Surface, style: &Style, masks: &M
     clippy::arithmetic_side_effects,
     reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; circle construction uses i128; no operation here can overflow"
 )]
-fn fill_edge(surface: &mut dyn Surface, style: &Style, masks: &Masks, points: &[Point], closed: bool) -> bool {
+fn fill_edge(surface: &mut dyn Surface, fill: &Fill<'_>, points: &[Point], closed: bool) -> bool {
     let count = points.len();
     let segments = if closed { count } else { count.saturating_sub(1) };
     for index in 0..segments {
@@ -310,7 +372,7 @@ fn fill_edge(surface: &mut dyn Surface, style: &Style, masks: &Masks, points: &[
         for step in 0..=steps {
             let x = clamp_i32(i64::from(x0) + super_div(dx * step, steps));
             let y = clamp_i32(i64::from(y0) + super_div(dy * step, steps));
-            if !stamp_fill(surface, style, masks, x, y) {
+            if !stamp_fill(surface, fill, x, y) {
                 return false;
             }
         }
@@ -324,10 +386,11 @@ fn fill_edge(surface: &mut dyn Surface, style: &Style, masks: &Masks, points: &[
     clippy::arithmetic_side_effects,
     reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; circle construction uses i128; no operation here can overflow"
 )]
-fn stamp_fill(surface: &mut dyn Surface, style: &Style, masks: &Masks, x: i32, y: i32) -> bool {
-    let (width, height) = pel_pixels(surface, style.pel);
-    let (x0, x1) = if style.pel.x >= 0 { (x, x.saturating_add(width - 1)) } else { (x.saturating_sub(width - 1), x) };
-    let (y0, y1) = if style.pel.y >= 0 { (y.saturating_sub(height - 1), y) } else { (y, y.saturating_add(height - 1)) };
+fn stamp_fill(surface: &mut dyn Surface, fill: &Fill<'_>, x: i32, y: i32) -> bool {
+    let (width, height) = fill.brush;
+    let pel = fill.style.pel;
+    let (x0, x1) = if pel.x >= 0 { (x, x.saturating_add(width - 1)) } else { (x.saturating_sub(width - 1), x) };
+    let (y0, y1) = if pel.y >= 0 { (y.saturating_sub(height - 1), y) } else { (y, y.saturating_add(height - 1)) };
     let (x0, x1) = (x0.max(0), x1.min(surface.width() - 1));
     let (y0, y1) = (y0.max(0), y1.min(surface.height() - 1));
     let pixels = span(x0.into(), x1.into()).saturating_mul(span(y0.into(), y1.into()));
@@ -337,7 +400,7 @@ fn stamp_fill(surface: &mut dyn Surface, style: &Style, masks: &Masks, x: i32, y
     if surface.keeps_pixels() {
         for row in y0..=y1 {
             for column in x0..=x1 {
-                if let Some(entry) = fill_colour(surface, style, masks, column, row) {
+                if let Some(entry) = fill.colour(column, row) {
                     surface.put(column, row, entry);
                 }
             }
@@ -355,8 +418,7 @@ fn stamp_fill(surface: &mut dyn Surface, style: &Style, masks: &Masks, x: i32, y
 )]
 fn fill_scanlines(
     surface: &mut dyn Surface,
-    style: &Style,
-    masks: &Masks,
+    fill: &Fill<'_>,
     vertices: &[(i64, i64)],
     keep: &dyn Fn(i64, i64) -> bool,
 ) -> bool {
@@ -399,7 +461,7 @@ fn fill_scanlines(
                 for column in first..=last {
                     let x = i32::try_from(column).unwrap_or(0);
                     if keep(column * SUBPIXELS + half, centre)
-                        && let Some(entry) = fill_colour(surface, style, masks, x, row)
+                        && let Some(entry) = fill.colour(x, row)
                     {
                         surface.put(x, row, entry);
                     }
@@ -594,6 +656,7 @@ pub(crate) fn arc(
     let wanted = side(first, last, through);
     let on_arc = |point: (i64, i64)| full || side(first, last, point) == wanted;
     if filled {
+        let colours = Fill::new(surface, style, masks);
         let top = ((ellipse.centre.1 - ellipse.ry).div_euclid(SUBPIXELS)).max(0);
         let bottom = ((ellipse.centre.1 + ellipse.ry).div_euclid(SUBPIXELS) + 1).min(i64::from(surface.height()) - 1);
         let left = ((ellipse.centre.0 - ellipse.rx).div_euclid(SUBPIXELS)).max(0);
@@ -609,7 +672,7 @@ pub(crate) fn arc(
                 let centre = (column * SUBPIXELS, row * SUBPIXELS);
                 if ellipse.contains(centre) && on_arc(centre) {
                     let (x, y) = (i32::try_from(column).unwrap_or(0), i32::try_from(row).unwrap_or(0));
-                    if let Some(entry) = fill_colour(surface, style, masks, x, y) {
+                    if let Some(entry) = colours.colour(x, y) {
                         surface.put(x, y, entry);
                     }
                 }
@@ -617,12 +680,11 @@ pub(crate) fn arc(
         }
         let Some(pixels) = ellipse.paid_pixels(surface) else { return };
         for (x, y) in pixels {
-            if on_arc((x * SUBPIXELS, y * SUBPIXELS)) && !stamp_fill(surface, style, masks, clamp_i32(x), clamp_i32(y))
-            {
+            if on_arc((x * SUBPIXELS, y * SUBPIXELS)) && !stamp_fill(surface, &colours, clamp_i32(x), clamp_i32(y)) {
                 return;
             }
         }
-        if !full && !fill_edge(surface, style, masks, &[start, end], false) {
+        if !full && !fill_edge(surface, &colours, &[start, end], false) {
             return;
         }
         if style.highlight {
