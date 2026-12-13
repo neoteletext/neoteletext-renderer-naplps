@@ -113,12 +113,13 @@ pub(crate) fn draw(surface: &mut dyn Surface, field: Field, shape: &Shape<'_>, i
     let u_vector = (u_end.0 - origin.0, u_end.1 - origin.1);
     let v_vector = (v_end.0 - origin.0, v_end.1 - origin.1);
     let corners = [origin, u_end, v_end, (u_end.0 + v_vector.0, u_end.1 + v_vector.1)];
-    let left = corners.iter().map(|c| c.0).min().unwrap_or(0).div_euclid(SUBPIXELS).max(0);
-    let right =
-        (corners.iter().map(|c| c.0).max().unwrap_or(0).div_euclid(SUBPIXELS) + 1).min(i64::from(surface.width()) - 1);
-    let top = corners.iter().map(|c| c.1).min().unwrap_or(0).div_euclid(SUBPIXELS).max(0);
-    let bottom =
-        (corners.iter().map(|c| c.1).max().unwrap_or(0).div_euclid(SUBPIXELS) + 1).min(i64::from(surface.height()) - 1);
+    // Only the part of the field's box the surface may write is visited and paid for: a
+    // character of an object repainted in a small rectangle costs that rectangle.
+    let clip = surface.clip();
+    let left = corners.iter().map(|c| c.0).min().unwrap_or(0).div_euclid(SUBPIXELS).max(i64::from(clip.left));
+    let right = (corners.iter().map(|c| c.0).max().unwrap_or(0).div_euclid(SUBPIXELS) + 1).min(i64::from(clip.right));
+    let top = corners.iter().map(|c| c.1).min().unwrap_or(0).div_euclid(SUBPIXELS).max(i64::from(clip.top));
+    let bottom = (corners.iter().map(|c| c.1).max().unwrap_or(0).div_euclid(SUBPIXELS) + 1).min(i64::from(clip.bottom));
     if left > right || top > bottom {
         return;
     }

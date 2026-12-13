@@ -106,6 +106,9 @@ impl Surface for Metered<'_> {
     fn get(&self, x: i32, y: i32) -> Option<u8> {
         self.surface.get(x, y)
     }
+    fn clip(&self) -> crate::surface::Clip {
+        self.surface.clip()
+    }
     fn fill_all(&mut self, entry: u8) {
         if self.spend(area(&*self.surface)) {
             self.surface.fill_all(entry);
@@ -151,6 +154,9 @@ impl Surface for PaidBy<'_> {
     }
     fn get(&self, x: i32, y: i32) -> Option<u8> {
         self.surface.get(x, y)
+    }
+    fn clip(&self) -> crate::surface::Clip {
+        self.surface.clip()
     }
     fn fill_all(&mut self, entry: u8) {
         if self.spend(area(&*self.surface)) {

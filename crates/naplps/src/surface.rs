@@ -498,6 +498,16 @@ impl Mask {
     }
 }
 
+/// The pixels drawing may write on a surface, in its own pixels, both corners included: the
+/// whole surface, or the rectangle an object is being repainted in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Clip {
+    pub(crate) left: i32,
+    pub(crate) top: i32,
+    pub(crate) right: i32,
+    pub(crate) bottom: i32,
+}
+
 /// Anything drawing can land on.
 pub(crate) trait Surface {
     /// Width in pixels.
@@ -532,6 +542,13 @@ pub(crate) trait Surface {
     /// routines pass over the visiting itself.
     fn keeps_pixels(&self) -> bool {
         true
+    }
+    /// The pixels a drawing may write: the whole surface unless only part of it is being
+    /// repainted. A pixel outside it is never written, so the drawing routines visit and pay
+    /// for only the pixels inside (ANIM-4: an object repainted in a small rectangle of damage
+    /// costs that rectangle, not its whole drawing again).
+    fn clip(&self) -> Clip {
+        Clip { left: 0, top: 0, right: self.width().saturating_sub(1), bottom: self.height().saturating_sub(1) }
     }
     /// Sets every pixel (clear screen, and RESET's clearing of the display).
     fn fill_all(&mut self, entry: u8) {
@@ -584,6 +601,24 @@ impl Surface for Window<'_> {
     }
     fn get(&self, _x: i32, _y: i32) -> Option<u8> {
         None
+    }
+    /// The drawing's pixels holding a canvas pixel of the rectangle: a drawing pixel is a dot
+    /// of `dot` by `dot` canvas pixels ([`Canvas::dot_pixels`]).
+    fn clip(&self) -> Clip {
+        let dot = self.canvas.dot;
+        let within = |value: u32| i32::try_from(value.checked_div(dot).unwrap_or(value)).unwrap_or(i32::MAX);
+        let whole = Clip {
+            left: 0,
+            top: 0,
+            right: Surface::width(self.canvas).saturating_sub(1),
+            bottom: Surface::height(self.canvas).saturating_sub(1),
+        };
+        Clip {
+            left: within(self.clip.x).max(whole.left),
+            top: within(self.clip.y).max(whole.top),
+            right: within(self.clip.right().saturating_sub(1)).min(whole.right),
+            bottom: within(self.clip.bottom().saturating_sub(1)).min(whole.bottom),
+        }
     }
     fn fill_all(&mut self, entry: u8) {
         // Only the rectangle can be written, so only it is visited: an object's clear screen

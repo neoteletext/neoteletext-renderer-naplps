@@ -102,8 +102,9 @@ pub(crate) fn stamp(surface: &mut dyn Surface, style: &Style, x: i32, y: i32, en
     let (width, height) = pel_pixels(surface, style.pel);
     let (x0, x1) = if style.pel.x >= 0 { (x, x.saturating_add(width - 1)) } else { (x.saturating_sub(width - 1), x) };
     let (y0, y1) = if style.pel.y >= 0 { (y.saturating_sub(height - 1), y) } else { (y, y.saturating_add(height - 1)) };
-    let (x0, x1) = (x0.max(0), x1.min(surface.width().saturating_sub(1)));
-    let (y0, y1) = (y0.max(0), y1.min(surface.height().saturating_sub(1)));
+    let clip = surface.clip();
+    let (x0, x1) = (x0.max(clip.left), x1.min(clip.right));
+    let (y0, y1) = (y0.max(clip.top), y1.min(clip.bottom));
     let pixels = span(x0.into(), x1.into()).saturating_mul(span(y0.into(), y1.into()));
     if !surface.spend(pixels.saturating_add(1)) {
         return false;
@@ -391,8 +392,9 @@ fn stamp_fill(surface: &mut dyn Surface, fill: &Fill<'_>, x: i32, y: i32) -> boo
     let pel = fill.style.pel;
     let (x0, x1) = if pel.x >= 0 { (x, x.saturating_add(width - 1)) } else { (x.saturating_sub(width - 1), x) };
     let (y0, y1) = if pel.y >= 0 { (y.saturating_sub(height - 1), y) } else { (y, y.saturating_add(height - 1)) };
-    let (x0, x1) = (x0.max(0), x1.min(surface.width() - 1));
-    let (y0, y1) = (y0.max(0), y1.min(surface.height() - 1));
+    let clip = surface.clip();
+    let (x0, x1) = (x0.max(clip.left), x1.min(clip.right));
+    let (y0, y1) = (y0.max(clip.top), y1.min(clip.bottom));
     let pixels = span(x0.into(), x1.into()).saturating_mul(span(y0.into(), y1.into()));
     if !surface.spend(pixels.saturating_add(1)) {
         return false;
@@ -428,8 +430,10 @@ fn fill_scanlines(
     let edges = u64::try_from(vertices.len()).unwrap_or(u64::MAX);
     let top = vertices.iter().map(|v| v.1).min().unwrap_or(0).div_euclid(SUBPIXELS);
     let bottom = vertices.iter().map(|v| v.1).max().unwrap_or(0).div_euclid(SUBPIXELS).saturating_add(1);
-    let top = i32::try_from(top.max(0)).unwrap_or(0);
-    let bottom = i32::try_from(bottom.min(i64::from(surface.height()) - 1)).unwrap_or(0);
+    // Only the rows and columns the surface may write are visited and paid for.
+    let clip = surface.clip();
+    let top = i32::try_from(top.max(i64::from(clip.top))).unwrap_or(0);
+    let bottom = i32::try_from(bottom.min(i64::from(clip.bottom))).unwrap_or(0);
     let half = 0; // pixel centres sit on whole multiples of SUBPIXELS
     let mut crossings: Vec<i64> = Vec::new();
     for row in top..=bottom {
@@ -450,8 +454,8 @@ fn fill_scanlines(
         crossings.sort_unstable();
         for pair in crossings.chunks(2) {
             if let [left, right] = pair {
-                let first = (left + SUBPIXELS - 1).div_euclid(SUBPIXELS).max(0);
-                let last = (right - 1).div_euclid(SUBPIXELS).min(i64::from(surface.width()) - 1);
+                let first = (left + SUBPIXELS - 1).div_euclid(SUBPIXELS).max(i64::from(clip.left));
+                let last = (right - 1).div_euclid(SUBPIXELS).min(i64::from(clip.right));
                 if !surface.spend(span(first, last)) {
                     return false;
                 }
@@ -563,34 +567,43 @@ impl Ellipse {
     }
 
     /// [`Ellipse::pixels`], paid for first by the columns and rows it walks, two pixels each:
-    /// a circle far larger than the screen has as many, and none of them on it. `None` when
-    /// they could not be paid for.
+    /// a circle far larger than the screen has as many, and none of them on it. With `reach`, a
+    /// brush's width and height in pixels, only the columns and rows whose pixels' brush can
+    /// reach the surface's clip are walked and paid for, so a curve repainted in a small
+    /// rectangle costs that rectangle; without it (a textured outline, whose pattern runs from
+    /// one end of the arc) every one. `None` when they could not be paid for.
     #[allow(
         clippy::arithmetic_side_effects,
         reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; circle construction uses i128; no operation here can overflow"
     )]
-    fn paid_pixels(&self, surface: &mut dyn Surface) -> Option<Vec<(i64, i64)>> {
+    fn paid_pixels(&self, surface: &mut dyn Surface, reach: Option<(i32, i32)>) -> Option<Vec<(i64, i64)>> {
         let (cx, cy) = self.centre;
-        let columns = span((cx - self.rx).div_euclid(SUBPIXELS), (cx + self.rx).div_euclid(SUBPIXELS) + 1);
-        let rows = span((cy - self.ry).div_euclid(SUBPIXELS), (cy + self.ry).div_euclid(SUBPIXELS) + 1);
-        surface.spend(columns.saturating_add(rows).saturating_mul(2)).then(|| self.pixels())
+        let mut columns = ((cx - self.rx).div_euclid(SUBPIXELS), (cx + self.rx).div_euclid(SUBPIXELS) + 1);
+        let mut rows = ((cy - self.ry).div_euclid(SUBPIXELS), (cy + self.ry).div_euclid(SUBPIXELS) + 1);
+        if let Some((width, height)) = reach {
+            let clip = surface.clip();
+            let (across, down) = (i64::from(width.max(1)) - 1, i64::from(height.max(1)) - 1);
+            columns = (columns.0.max(i64::from(clip.left) - across), columns.1.min(i64::from(clip.right) + across));
+            rows = (rows.0.max(i64::from(clip.top) - down), rows.1.min(i64::from(clip.bottom) + down));
+        }
+        let walked = span(columns.0, columns.1).saturating_add(span(rows.0, rows.1));
+        surface.spend(walked.saturating_mul(2)).then(|| self.pixels(columns, rows))
     }
 
-    /// The outline's pixels: for each column the top and bottom rows, and for each row the left
-    /// and right columns, so the outline is connected at every slope.
+    /// The outline's pixels in the columns and rows given, first to last: for each column the
+    /// top and bottom rows, and for each row the left and right columns, so the outline is
+    /// connected at every slope.
     #[allow(
         clippy::arithmetic_side_effects,
         reason = "pixel geometry: unit coordinates are at most 2^31 in Q8.24, so pixels and sub-pixels stay within 2^27 and their products within i64; circle construction uses i128; no operation here can overflow"
     )]
-    fn pixels(&self) -> Vec<(i64, i64)> {
+    fn pixels(&self, columns: (i64, i64), rows: (i64, i64)) -> Vec<(i64, i64)> {
         let mut pixels = Vec::new();
         let (cx, cy) = self.centre;
         let rx2 = i128::from(self.rx) * i128::from(self.rx);
         let ry2 = i128::from(self.ry) * i128::from(self.ry);
         let round = |value: i64| value.saturating_add(SUBPIXELS / 2).div_euclid(SUBPIXELS);
-        let first = (cx - self.rx).div_euclid(SUBPIXELS);
-        let last = (cx + self.rx).div_euclid(SUBPIXELS) + 1;
-        for column in first..=last {
+        for column in columns.0..=columns.1 {
             let dx = i128::from(column * SUBPIXELS - cx);
             if dx * dx > rx2 {
                 continue;
@@ -600,9 +613,7 @@ impl Ellipse {
             pixels.push((column, round(cy - dy)));
             pixels.push((column, round(cy + dy)));
         }
-        let first = (cy - self.ry).div_euclid(SUBPIXELS);
-        let last = (cy + self.ry).div_euclid(SUBPIXELS) + 1;
-        for row in first..=last {
+        for row in rows.0..=rows.1 {
             let dy = i128::from(row * SUBPIXELS - cy);
             if dy * dy > ry2 {
                 continue;
@@ -657,10 +668,11 @@ pub(crate) fn arc(
     let on_arc = |point: (i64, i64)| full || side(first, last, point) == wanted;
     if filled {
         let colours = Fill::new(surface, style, masks);
-        let top = ((ellipse.centre.1 - ellipse.ry).div_euclid(SUBPIXELS)).max(0);
-        let bottom = ((ellipse.centre.1 + ellipse.ry).div_euclid(SUBPIXELS) + 1).min(i64::from(surface.height()) - 1);
-        let left = ((ellipse.centre.0 - ellipse.rx).div_euclid(SUBPIXELS)).max(0);
-        let right = ((ellipse.centre.0 + ellipse.rx).div_euclid(SUBPIXELS) + 1).min(i64::from(surface.width()) - 1);
+        let clip = surface.clip();
+        let top = ((ellipse.centre.1 - ellipse.ry).div_euclid(SUBPIXELS)).max(i64::from(clip.top));
+        let bottom = ((ellipse.centre.1 + ellipse.ry).div_euclid(SUBPIXELS) + 1).min(i64::from(clip.bottom));
+        let left = ((ellipse.centre.0 - ellipse.rx).div_euclid(SUBPIXELS)).max(i64::from(clip.left));
+        let right = ((ellipse.centre.0 + ellipse.rx).div_euclid(SUBPIXELS) + 1).min(i64::from(clip.right));
         for row in top..=bottom {
             if !surface.spend(span(left, right)) {
                 return;
@@ -678,7 +690,7 @@ pub(crate) fn arc(
                 }
             }
         }
-        let Some(pixels) = ellipse.paid_pixels(surface) else { return };
+        let Some(pixels) = ellipse.paid_pixels(surface, Some(colours.brush)) else { return };
         for (x, y) in pixels {
             if on_arc((x * SUBPIXELS, y * SUBPIXELS)) && !stamp_fill(surface, &colours, clamp_i32(x), clamp_i32(y)) {
                 return;
@@ -688,7 +700,8 @@ pub(crate) fn arc(
             return;
         }
         if style.highlight {
-            let Some(pixels) = ellipse.paid_pixels(surface) else { return };
+            let brush = pel_pixels(surface, style.pel);
+            let Some(pixels) = ellipse.paid_pixels(surface, Some(brush)) else { return };
             for (x, y) in pixels {
                 if on_arc((x * SUBPIXELS, y * SUBPIXELS))
                     && !stamp(surface, style, clamp_i32(x), clamp_i32(y), outline_colour(style))
@@ -700,7 +713,8 @@ pub(crate) fn arc(
     } else if style.line != LineTexture::Solid && style.pel.x != 0 && style.pel.y != 0 {
         textured_arc(surface, style, &ellipse, on_arc);
     } else {
-        let Some(pixels) = ellipse.paid_pixels(surface) else { return };
+        let brush = pel_pixels(surface, style.pel);
+        let Some(pixels) = ellipse.paid_pixels(surface, Some(brush)) else { return };
         for (x, y) in pixels {
             if on_arc((x * SUBPIXELS, y * SUBPIXELS))
                 && !stamp(surface, style, clamp_i32(x), clamp_i32(y), style.colour)
@@ -720,7 +734,7 @@ pub(crate) fn arc(
 )]
 fn textured_arc(surface: &mut dyn Surface, style: &Style, ellipse: &Ellipse, on_arc: impl Fn((i64, i64)) -> bool) {
     let centre = ellipse.centre;
-    let Some(pixels) = ellipse.paid_pixels(surface) else { return };
+    let Some(pixels) = ellipse.paid_pixels(surface, None) else { return };
     let mut pixels: Vec<(i64, i64)> =
         pixels.into_iter().filter(|&(x, y)| on_arc((x * SUBPIXELS, y * SUBPIXELS))).collect();
     if pixels.is_empty() {
