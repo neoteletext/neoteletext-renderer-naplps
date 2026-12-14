@@ -86,7 +86,10 @@ full_steps() {
     for tool in dosbox Xvfb socat xdotool ffmpeg ffprobe sha256sum; do
         need_tool "$tool" "the oracle runs PP3 in DOSBox on Xvfb (sudo apt-get install dosbox xvfb socat xdotool ffmpeg)"
     done
-    cargo test --quiet --workspace --release -- --ignored
+    # The replay of tests/replay.rs is a measuring instrument (DEC-8094), run by hand on a
+    # capture the browser's decoder makes; it checks nothing, so the gate does not ask for it.
+    printf 'not run: a_captured_page_composes, the replay instrument, which needs a capture (NAPLPS_CAPTURE)\n'
+    cargo test --quiet --workspace --release -- --ignored --skip a_captured_page_composes
 }
 
 gate_main "$@"
