@@ -697,11 +697,7 @@ impl Terminal {
                         if !work.spend(area.area()) {
                             break;
                         }
-                        for y in area.y..area.bottom() {
-                            for x in area.x..area.right() {
-                                presented.set(x, y, entry);
-                            }
-                        }
+                        presented.fill_rect(*area, entry);
                     }
                 }
                 Content::Macro(code) => {
