@@ -314,6 +314,10 @@ struct Placed {
     shown: bool,
     x: i16,
     y: i16,
+    /// The raster dot its drawing is moved from (ANIM-11): with `x` and `y`, the drawing's
+    /// move. An object replaced by one differing only here draws elsewhere in the same
+    /// rectangle, so it must compare unequal for the change to be repainted.
+    origin: (i16, i16),
     layer: u8,
     order: i8,
     content: Content,
@@ -365,6 +369,7 @@ fn placed(object: &Object, slot: &Slot) -> Placed {
         shown,
         x,
         y,
+        origin: (object.origin_x, object.origin_y),
         layer: animation.layer.unwrap_or(object.layer),
         order: animation.order.unwrap_or(object.order),
         content,
@@ -667,11 +672,7 @@ impl Terminal {
         // What the stream changed is inside the area and reaches the picture by this copy.
         self.scene.stream_damage = None;
         let _ = presented.take_written();
-        let order: Vec<(Placed, i16, i16)> = self
-            .drawing_order()
-            .into_iter()
-            .map(|(object, placed)| (placed, object.origin_x, object.origin_y))
-            .collect();
+        let order: Vec<Placed> = self.drawing_order().into_iter().map(|(_, placed)| placed).collect();
         let (width, height, view) = (presented.width(), presented.height(), presented.view());
         // TODO-6844: every object's drawing in this composing is paid for from one allowance,
         // so that a page of many objects whose macros fill the screen costs a bounded time.
@@ -685,7 +686,7 @@ impl Terminal {
             presented.copy_from(background, *area);
         }
         let mut reached: Vec<Rect> = Vec::with_capacity(areas.len());
-        for (placed, origin_x, origin_y) in order {
+        for placed in order {
             let Some(on_canvas) = placed.rect.and_then(|rect| rect.on_canvas(width, height, view)) else { continue };
             reached.clear();
             reached.extend(areas.iter().filter_map(|area| on_canvas.intersection(area)));
@@ -702,8 +703,8 @@ impl Terminal {
                 }
                 Content::Macro(code) => {
                     // ANIM-11, RAS-4: every point moved by (x - origin x, y - origin y) dots.
-                    let across = i64::from(placed.x).saturating_sub(i64::from(origin_x));
-                    let down = i64::from(placed.y).saturating_sub(i64::from(origin_y));
+                    let across = i64::from(placed.x).saturating_sub(i64::from(placed.origin.0));
+                    let down = i64::from(placed.y).saturating_sub(i64::from(placed.origin.1));
                     let shift = raster_shift(across, down, width, height, view);
                     self.draw_macro(&mut Window::new(presented, shift, clip, &reached), code, &mut work);
                 }

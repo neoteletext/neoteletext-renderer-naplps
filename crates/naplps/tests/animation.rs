@@ -781,6 +781,21 @@ fn redefining_a_macro_repaints_the_objects_that_draw_it() {
 }
 
 #[test]
+fn replacing_an_object_by_one_of_another_origin_repaints_it() {
+    // ANIM-11, ANIM-4: an object's drawing is moved by its place less its origin, so an object
+    // replaced by one that differs only in its origin draws elsewhere in the same rectangle,
+    // and the picture composed by damage is still the picture composed whole.
+    let mut page = Page::new(&small_macro());
+    page.terminal.set_objects(&[macro_object(1, 0x20, 100, 50)]).unwrap();
+    page.compose();
+    let mut replaced = page.terminal.object(1).unwrap().clone();
+    replaced.origin_x += 20;
+    page.terminal.replace_object(replaced).unwrap();
+    page.compose();
+    assert!(same(&page.whole(), &page.presented), "the object still shows the drawing of its old origin");
+}
+
+#[test]
 fn redefining_the_colour_map_repaints_objects_drawn_in_direct_colour() {
     // ANIM-11, ANIM-4 (TODO-8184): an object's macro in colour mode 0 draws with the entry whose
     // colour is nearest, so it depends on the colour map; when the stream redefines an entry, the
