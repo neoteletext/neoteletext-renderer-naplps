@@ -11,6 +11,7 @@
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use super::object_cache::{Key, ObjectCache};
 use super::{FIRST_CODE, Terminal};
 use crate::limits::{
     DAMAGE_AREAS, LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT,
@@ -249,6 +250,8 @@ pub(super) struct Scene {
     colour_dependent: bool,
     /// What the last [`Terminal::compose`] spent of [`MAX_COMPOSE_WORK`] (TODO-6844).
     compose_work: Work,
+    /// What objects' macros drew when last drawn whole (DEC-8196).
+    pub(super) cache: ObjectCache,
 }
 
 impl Default for Scene {
@@ -266,6 +269,7 @@ impl Default for Scene {
             definitions_changed: false,
             composed_colours: Vec::new(),
             colour_dependent: false,
+            cache: ObjectCache::default(),
         }
     }
 }
@@ -288,6 +292,7 @@ impl Scene {
             .saturating_add(objects)
             .saturating_add(crate::limits::vector_bytes(&self.slots))
             .saturating_add(crate::limits::vector_bytes(&self.composed_colours))
+            .saturating_add(self.cache.heap_bytes())
     }
 
     /// The place in [`Scene::slots`] of object `number`'s slot, or where it would go.
@@ -447,6 +452,7 @@ impl Terminal {
             return Err(Error::Object(index));
         }
         self.damage_every_object();
+        self.scene.cache.clear();
         self.scene.objects = objects.to_vec();
         // Made anew, not cleared, so that no room kept from a larger set is held beyond what
         // the new set's bytes were checked against; every state and look is forgotten with it.
@@ -507,6 +513,7 @@ impl Terminal {
             }
         }
         self.scene.parts_bytes = parts;
+        let _ = self.scene.cache.remove(number);
         self.damage_change(before, number);
         Ok(())
     }
@@ -607,6 +614,7 @@ impl Terminal {
     /// composes into another canvas than before, or that changed either canvas itself.
     pub fn invalidate(&mut self) {
         self.scene.whole = true;
+        self.scene.cache.clear();
     }
 
     /// The rectangle holding all [`Terminal::compose`] would repaint on `presented` now, or
@@ -671,6 +679,12 @@ impl Terminal {
         let areas = self.pending_areas(presented);
         let Some(bounds) = areas.bounds() else { return Ok(None) };
         let whole = core::mem::take(&mut self.scene.whole);
+        // What an object drew depends on the definitions it borrows, and on the colour map when
+        // it looked up a colour.
+        if self.scene.definitions_changed || (self.scene.colour_dependent && self.colours_changed()) {
+            self.scene.cache.clear();
+        }
+        self.scene.cache.start_composing();
         // Every object on the picture is drawn now, so whether any depends on the colour map is
         // found again.
         if whole || self.scene.definitions_changed {
@@ -685,7 +699,8 @@ impl Terminal {
         // What the stream changed is inside the area and reaches the picture by this copy.
         self.scene.stream_damage = None;
         let _ = presented.take_written();
-        let order: Vec<Placed> = self.drawing_order().into_iter().map(|(_, placed)| placed).collect();
+        let order: Vec<(Placed, u16)> =
+            self.drawing_order().into_iter().map(|(object, placed)| (placed, object.number)).collect();
         let (width, height, view) = (presented.width(), presented.height(), presented.view());
         // TODO-6844: every object's drawing in this composing is paid for from one allowance,
         // so that a page of many objects whose macros fill the screen costs a bounded time.
@@ -699,7 +714,7 @@ impl Terminal {
             presented.copy_from(background, *area);
         }
         let mut reached: Vec<Rect> = Vec::with_capacity(areas.len());
-        for placed in order {
+        for (placed, number) in order {
             let Some(on_canvas) = placed.rect.and_then(|rect| rect.on_canvas(width, height, view)) else { continue };
             reached.clear();
             reached.extend(areas.iter().filter_map(|area| on_canvas.intersection(area)));
@@ -719,7 +734,8 @@ impl Terminal {
                     let across = i64::from(placed.x).saturating_sub(i64::from(placed.origin.0));
                     let down = i64::from(placed.y).saturating_sub(i64::from(placed.origin.1));
                     let shift = raster_shift(across, down, width, height, view);
-                    self.draw_macro(&mut Window::new(presented, shift, clip, &reached), code, &mut work);
+                    let key = Key { code, shift, rect: on_canvas, canvas: (width, height, view) };
+                    self.draw_cached(presented, (number, key), (clip, &reached), &mut work);
                 }
             }
         }
@@ -740,6 +756,34 @@ impl Terminal {
     #[must_use]
     pub fn compose_work(&self) -> (u64, bool) {
         (self.scene.compose_work.spent(), self.scene.compose_work.stopped())
+    }
+
+    /// Draws object `number`'s macro as `key` gives it onto `presented`, inside `areas`, which
+    /// `clip` holds: copied from the object cache when it holds that drawing, and otherwise
+    /// drawn, and recorded when it is drawn whole (DEC-8196 items 2 to 4).
+    fn draw_cached(
+        &mut self,
+        presented: &mut Canvas,
+        (number, key): (u16, Key),
+        (clip, areas): (Rect, &[Rect]),
+        work: &mut Work,
+    ) {
+        if self.scene.cache.copy(number, &key, presented, areas, work) {
+            return;
+        }
+        // The areas do not overlap, so they cover the rectangle when their pixels are its own.
+        let covered = areas.iter().map(Rect::area).fold(0, u64::saturating_add) == key.rect.area();
+        let room = if covered { self.scene.cache.room(number, &key) } else { None };
+        let Some(mut pixels) = room else {
+            self.draw_macro(&mut Window::new(presented, key.shift, clip, areas), key.code, work);
+            return;
+        };
+        let window = Window::new(presented, key.shift, clip, areas).recording(key.rect, &mut pixels);
+        self.draw_macro(&mut { window }, key.code, work);
+        // A drawing cut short by the allowance is not what the macro draws.
+        if !work.stopped() {
+            self.scene.cache.keep(number, key, pixels);
+        }
     }
 
     /// Executes macro `code`, as the stream last defined it, onto `window` in a fresh

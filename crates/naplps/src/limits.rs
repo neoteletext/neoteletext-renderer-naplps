@@ -139,15 +139,25 @@ pub const WORK_CAP: u64 = 128 * RECEIVER_CANVAS_PIXELS;
 /// Work units one [`crate::Terminal::compose`] may spend drawing its objects' macros and
 /// covers, all together (TODO-6844, DEC-6851): 16 whole-screen fills of the receiver's
 /// canvas, 8,294,400 units on 960 by 540 (DEC-7716 item 7 keeps the formula; 3,532,800 on the
-/// former 480 by 460). Measured on 960 by 540 on 6 December 2026 (`tests/work.rs`, release
-/// build, foundintelquiet4060, an Intel Core i9-10900KF at a load of about 2.5 on its 20
-/// threads): 96 objects that each fill the screen 512 times compose in 123 milliseconds, where
-/// 64 such objects took 51 milliseconds on 480 by 460 (19 November 2026). A whole repaint of
-/// the picture is one screen; this leaves each of 64 objects a quarter of a screen besides,
-/// while objects whose macros each fill the screen many times over cannot make one composing
-/// take seconds.
-/// REQ-7743 item 2, measured (above). On oldvga (6 December 2026, release build, load 0.01 to
-/// 0.35 on its 4 threads) the 96 objects compose in 191 milliseconds.
+/// former 480 by 460). A whole repaint of the picture is one screen; this leaves each of 64
+/// objects a quarter of a screen besides, while objects whose macros each fill the screen many
+/// times over cannot make one composing take seconds.
+///
+/// What it protects is the time of one composing, and so the browser's frame. Measured again
+/// on 14 December 2026 with the object cache (DEC-8196), on oldvga (Intel Core i3-4130, the
+/// low-end reference machine, release build, one processor): the costliest streams the tests
+/// know stop here after 83 milliseconds, the 299 quarter-screen objects that change at every
+/// composing to defeat the cache (65 without the cache: the difference is the cache recording
+/// what it may of drawings it never uses); the 300
+/// objects of `composing_objects_that_fill_the_screen_is_bounded` (which draw text, TODO-8097)
+/// after 42.5, where they took 195 before the speed-ups of TODO-8187 to TODO-8191. Real pages
+/// stay far inside it, which DEC-8220 asks to be weighed: Reef Minute
+/// (neoteletext-channel-naplpsdemo page 108), the heaviest page of objects, peaked at 779,027
+/// units in a minute's game, 9.4 % of the bound, its composings taking 2.2 milliseconds on
+/// average and 7.1 at worst; the channel's other script pages at most 1.3 % (page 107). The
+/// balance kept: a hostile page can hold one composing for about a twelfth of a second on the
+/// slowest machine, and the most demanding real page uses a tenth of what it may.
+/// REQ-7743 item 2, measured (above).
 pub const MAX_COMPOSE_WORK: u64 = 16 * RECEIVER_CANVAS_PIXELS;
 /// The rectangles of damage composing keeps apart (ANIM-4). Damage was one rectangle, the
 /// union of every change: on the Reef Minute page (neoteletext-channel-naplpsdemo page 108,
@@ -429,11 +439,36 @@ pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
 /// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
 pub const MAX_COMPOSED_COLOURS_BYTES: usize =
     held_allocation((1 << crate::palette::MAX_BITS) * size_of::<crate::Rgb>());
+/// The pixels the object cache holds between all its entries, at most: one receiver canvas,
+/// 518,400 (DEC-8196 item 1). An object larger than this, or than what one composing may still
+/// record (DEC-8196 item 3), is drawn by its macro each time, as before the cache; a page
+/// whose objects hold more meets misses, never a refusal.
+///
+/// The balance (DEC-8220), measured on 14 December 2026 replaying a minute of Reef Minute's game
+/// on oldvga: with one canvas its composings took 2.2 milliseconds on average, against 2.6
+/// without the cache, and the cache held 591,000 bytes, 91 % of its bound; with two canvases
+/// 2.05 milliseconds for 1.17 MB, with four 1.89 for 1.40 MB. One canvas is kept: the larger
+/// bounds buy 8 and 15 % for twice and four times the memory every terminal may hold.
+/// REQ-7743 item 2: memory, sized so that every object of a page whose objects together cover
+/// the receiver's screen once is copied rather than drawn again.
+pub const OBJECT_CACHE_PIXELS: usize = (RECEIVER_CANVAS_WIDTH as usize).saturating_mul(RECEIVER_CANVAS_HEIGHT as usize);
+/// The entries the object cache holds, at most: one for each object of the largest
+/// `NAPLPS_OBJECTS` record. Past it, the least recently used entry is dropped (DEC-8196).
+/// REQ-7743 item 2: bounds the entries' list and the allocations' overhead.
+pub const MAX_CACHED_OBJECTS: usize = OBJECTS_RECORD_MOST_OBJECTS;
+/// The memory the object cache holds, at most (DEC-8196 item 1): an address and a bit for
+/// each of [`OBJECT_CACHE_PIXELS`], each of [`MAX_CACHED_OBJECTS`] entries' allocation and the
+/// byte its bits may round up to, and the entries' list.
+/// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
+pub const MAX_OBJECT_CACHE_BYTES: usize = crate::terminal::object_cache::entry_bytes(OBJECT_CACHE_PIXELS)
+    .saturating_add(MAX_CACHED_OBJECTS.saturating_mul(held_allocation(1)))
+    .saturating_add(grown_vector_bytes(MAX_CACHED_OBJECTS, size_of::<crate::terminal::object_cache::Entry>()));
 /// The memory a [`crate::Terminal`] or a [`crate::Validator`] holds between calls, at most,
 /// besides the stroke font and the provided sets its caller gives it, which
 /// [`crate::Terminal::held_bytes`] counts as given, and the canvas, which is the caller's: its
 /// own structure, [`MAX_DEFINITION_BYTES`], [`MAX_MACRO_CALL_BYTES`], [`MAX_OBJECT_STATE_BYTES`],
-/// [`MAX_READING_STATE_BYTES`] and [`MAX_COMPOSED_COLOURS_BYTES`]: 4,169,389 bytes on a 64-bit target. A server counts each reader
+/// [`MAX_READING_STATE_BYTES`], [`MAX_COMPOSED_COLOURS_BYTES`] and [`MAX_OBJECT_CACHE_BYTES`]:
+/// 4,818,204 bytes on a 64-bit target, of which the cache is 648,767. A server counts each reader
 /// at [`crate::Validator::held_bytes`], or at this figure without asking (TODO-6854).
 /// REQ-7743 item 2: the memory bound itself, derived above.
 pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
@@ -441,7 +476,8 @@ pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
     .saturating_add(MAX_MACRO_CALL_BYTES)
     .saturating_add(MAX_OBJECT_STATE_BYTES)
     .saturating_add(MAX_READING_STATE_BYTES)
-    .saturating_add(MAX_COMPOSED_COLOURS_BYTES);
+    .saturating_add(MAX_COMPOSED_COLOURS_BYTES)
+    .saturating_add(MAX_OBJECT_CACHE_BYTES);
 
 const _: () = assert!(MAX_BITMAP_WIDTH as u32 == u16::BITS);
 const _: () = assert!(MAX_FRAME_NUMBER as usize + 1 == MAX_OBJECT_FRAMES);
@@ -464,3 +500,4 @@ const _: () = assert!(
         )
 );
 const _: () = assert!(MAX_LABEL_BYTES == u8::MAX as usize && OBJECTS_RECORD_MOST_FRAMES < MAX_OBJECT_FRAMES);
+const _: () = assert!(OBJECT_CACHE_PIXELS as u64 == RECEIVER_CANVAS_PIXELS);

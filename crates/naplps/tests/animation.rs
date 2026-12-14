@@ -10,8 +10,9 @@
 )]
 
 use naplps::limits::{
-    CELL_HEIGHT, CELL_WIDTH, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
-    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TEXT_COLUMNS, TEXT_ROWS, object_state_bytes,
+    CELL_HEIGHT, CELL_WIDTH, MAX_OBJECT_CACHE_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, OBJECT_CACHE_PIXELS,
+    RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TEXT_COLUMNS, TEXT_ROWS,
+    object_state_bytes,
 };
 use naplps::{
     Animation, Canvas, Error, Look, Object, ObjectKind, Rect, Terminal, UnitScreenView, dot_scale, raster_dot,
@@ -800,7 +801,6 @@ fn redefining_the_colour_map_repaints_objects_drawn_in_direct_colour() {
     // ANIM-11, ANIM-4 (TODO-8184): an object's macro in colour mode 0 draws with the entry whose
     // colour is nearest, so it depends on the colour map; when the stream redefines an entry, the
     // picture composed by damage is still the picture composed whole.
-    const SET_COLOUR: u8 = 0x3C;
     // SELECT COLOR with no operand (colour mode 0), SET COLOR white, then a filled rectangle.
     let mut body = vec![SO, SELECT_COLOUR, SET_COLOUR, 0x7F, POINT_SET];
     body.extend(pair(0, 0));
@@ -826,7 +826,6 @@ fn redefining_the_colour_map_repaints_nothing_when_no_object_draws_in_direct_col
     // same addresses whatever their colours, so a change to the colour map, which presentation
     // shows by itself, repaints no object. The Reef Minute page lights its reef by its colour
     // map at every composing; repainting every object each time cost it 43 % more.
-    const SET_COLOUR: u8 = 0x3C;
     let mut page = Page::new(&small_macro());
     page.terminal.set_objects(&[macro_object(1, 0x20, 100, 50)]).unwrap();
     page.compose();
@@ -837,6 +836,160 @@ fn redefining_the_colour_map_repaints_nothing_when_no_object_draws_in_direct_col
     page.feed(&stream);
     assert_eq!(page.terminal.pending(&page.presented), None, "nothing is to be repainted");
     assert_eq!(page.compose(), None, "composing repaints nothing");
+    assert!(same(&page.whole(), &page.presented));
+}
+
+// ----- ANIM-4 and DEC-8196: the object cache ---------------------------------------------------
+
+/// SET COLOR (section 5.3.2.6), in colour mode 0 the colour itself.
+const SET_COLOUR: u8 = 0x3C;
+
+/// A macro `code` drawing in colour mode 0 (SELECT COLOR with no operand), so that what it
+/// draws depends on the colour map (ANIM-11): the whole screen white, `fills` times over, then
+/// a rectangle of red at (`x`, 40) of the unit screen, 60 by 40 256ths, so that the picture
+/// differs where the drawing is moved.
+fn direct_colour_macro(code: u8, fills: usize, x: u8) -> Vec<u8> {
+    let mut body = vec![SO, SELECT_COLOUR];
+    for _ in 0..fills {
+        body.extend([SET_COLOUR, 0x7F, POINT_SET]);
+        body.extend(pair(0, 0));
+        body.push(RECT_FILLED);
+        body.extend(pair(255, 255));
+    }
+    body.extend([SET_COLOUR, 0x70, POINT_SET]);
+    body.extend(pair(x, 40));
+    body.push(RECT_FILLED);
+    body.extend(pair(60, 40));
+    define(code, &body)
+}
+
+/// The fills of the cached object's macro: enough that drawing it costs several times what
+/// copying it does.
+const CACHED_FILLS: usize = 8;
+
+/// A page whose object 1, of the whole raster on layer 2, draws macro 2/0 (eight whole-screen
+/// fills and a rectangle, in direct colour), and whose object 2, a hidden region of 40 by 30
+/// dots on layer 3, covers it at (300, 200); composed once, so that object 1 was drawn whole.
+fn cached_page() -> Page {
+    let mut stream = direct_colour_macro(0x20, CACHED_FILLS, 40);
+    stream.extend(direct_colour_macro(0x21, CACHED_FILLS, 120));
+    let mut page = Page::new(&stream);
+    let raster = Rect { x: 0, y: 0, width: RASTER_WIDTH, height: RASTER_HEIGHT };
+    let object = object_at(1, 0x20, raster, (0, 0));
+    let mut cover = region(2, 300, 200, 40, 30, 9);
+    cover.shown = false;
+    cover.layer = 3;
+    page.terminal.set_objects(&[object, cover]).unwrap();
+    page.compose();
+    let _ = page.terminal.take_damage();
+    page
+}
+
+/// Moves the hidden region of [`cached_page`] to (`x`, `y`) and composes, returning the work.
+fn move_cover(page: &mut Page, x: i16, y: i16) -> u64 {
+    assert!(page.terminal.set_animation(2, Animation { position: Some((x, y)), ..Animation::default() }));
+    page.compose();
+    let _ = page.terminal.take_damage();
+    page.terminal.compose_work().0
+}
+
+#[test]
+fn an_unchanged_object_under_anothers_damage_is_copied_at_a_unit_a_pixel() {
+    // DEC-8196 items 2 and 4, ANIM-4: the cover moves off 40 by 30 dots of object 1 and onto as
+    // many again. Object 1, unchanged, is copied from what it drew, a unit for each pixel of the
+    // two rectangles, and the cover fills its new one: three times its area, where drawing
+    // object 1's macro again cost eight fills of each rectangle and more.
+    let mut page = cached_page();
+    let cover = 40 * 30;
+    assert_eq!(move_cover(&mut page, 360, 240), 3 * cover, "object 1 was copied, not drawn by its macro again");
+    assert!(same(&page.whole(), &page.presented), "the copy shows what drawing the macro shows");
+}
+
+#[test]
+fn the_object_cache_is_forgotten_whenever_what_an_object_draws_may_change() {
+    // DEC-8196: after each change, the picture composed by damage, partly copied from the
+    // cache, is the picture composed whole by drawing every macro again (ANIM-4). Each change
+    // follows a composing that drew object 1 whole, so that its drawing is cached.
+    let mut page = cached_page();
+    let step = |page: &mut Page, what: &str, change: &dyn Fn(&mut Page)| {
+        change(page);
+        page.compose();
+        let _ = page.terminal.take_damage();
+        let _ = move_cover(page, 300, 200);
+        let _ = move_cover(page, 360, 240);
+        assert!(same(&page.whole(), &page.presented), "after {what}, the picture is what composing whole shows");
+        // Composing whole forgets the cache; this composing draws object 1 whole again.
+        page.compose();
+        let _ = page.terminal.take_damage();
+        let mut entries: Vec<u8> = page.presented.pixels().iter().copied().filter(|entry| *entry != 9).collect();
+        entries.sort_unstable();
+        entries.dedup();
+        assert!(entries.len() > 1, "after {what}, the macro's figure shows beside its fills: {entries:?}");
+    };
+    step(&mut page, "damage from another object", &|_| {});
+    step(&mut page, "a change to the colour map", &|page| {
+        // Entry 7, white, made black, and entry 3 made white: the white is drawn with entry 3.
+        let mut stream = vec![SO];
+        stream.extend(select(7));
+        stream.extend([SET_COLOUR, 0x40]);
+        stream.extend(select(3));
+        stream.extend([SET_COLOUR, 0x7F]);
+        page.feed(&stream);
+    });
+    step(&mut page, "the object's frame changing", &|page| {
+        let frame = Animation { frame: Some(0), ..Animation::default() };
+        assert!(page.terminal.set_animation(1, frame));
+    });
+    step(&mut page, "the object replaced", &|page| {
+        let mut replaced = page.terminal.object(1).unwrap().clone();
+        replaced.frames = vec![0x21];
+        page.terminal.replace_object(replaced).unwrap();
+    });
+    // The replaced object has no animation state, so its rectangle is its own: only the
+    // drawing's move changes.
+    step(&mut page, "the object's origin changed, its rectangle the same", &|page| {
+        let mut replaced = page.terminal.object(1).unwrap().clone();
+        (replaced.origin_x, replaced.origin_y) = (24, -16);
+        page.terminal.replace_object(replaced).unwrap();
+    });
+    step(&mut page, "the object moved", &|page| {
+        let moved = Animation { position: Some((-30, 12)), ..Animation::default() };
+        assert!(page.terminal.set_animation(1, moved));
+    });
+    step(&mut page, "its macro redefined", &|page| page.feed(&direct_colour_macro(0x21, 1, 200)));
+}
+
+#[test]
+fn the_object_cache_holds_no_more_than_its_bound() {
+    // DEC-8196 item 1: 255 objects of 60 by 60 dots, 918,000 pixels between them, more than the
+    // cache's 518,400, a quarter of them moving at each composing, so that entries are made,
+    // copied and dropped. The memory the terminal holds grows by at most the cache's bound, and
+    // the picture is what composing whole shows.
+    let mut page = Page::new(&define(0x20, &rectangle(5, 0, 0, 255, 255)));
+    let objects: Vec<Object> = (1..=255u16)
+        .map(|number| {
+            let rect =
+                Rect { x: u32::from(number % 15) * 60, y: u32::from(number / 15 % 8) * 60, width: 60, height: 60 };
+            object_at(number, 0x20, rect, (0, 0))
+        })
+        .collect();
+    page.terminal.set_objects(&objects).unwrap();
+    let before = page.terminal.held_bytes();
+    let mut most = 0;
+    for step in 0..8u16 {
+        for number in (1..=255u16).filter(|number| number % 4 == step % 4) {
+            let across = i16::try_from(number % 15 * 60 + step).unwrap();
+            let position = (across, i16::try_from(number / 15 % 8 * 60).unwrap());
+            let moved = Animation { position: Some(position), ..Animation::default() };
+            assert!(page.terminal.set_animation(number, moved));
+        }
+        page.compose();
+        let _ = page.terminal.take_damage();
+        most = most.max(page.terminal.held_bytes() - before);
+    }
+    println!("the cache held at most {most} bytes; its bound is {MAX_OBJECT_CACHE_BYTES}");
+    assert!(most <= MAX_OBJECT_CACHE_BYTES, "{most} bytes over the bound {MAX_OBJECT_CACHE_BYTES}");
+    assert!(most >= OBJECT_CACHE_PIXELS, "{most} bytes: the cache was filled to its bound");
     assert!(same(&page.whole(), &page.presented));
 }
 

@@ -292,6 +292,69 @@ fn composing_objects_that_fill_the_screen_is_bounded() {
     assert!(elapsed < budget, "composed in {elapsed:?}, over {budget:?}");
 }
 
+/// DEC-8196 item 3 and TODO-6844: a stream built to defeat the object cache. As many objects
+/// as a sub-page may hold, each a quarter of the screen, change frame at every composing, between
+/// two macros of whole-screen fills, so that every one is drawn again, the cache recording the
+/// most a composing may and dropping it the next. Every composing stays within
+/// [`MAX_COMPOSE_WORK`] and the time it allows, and the terminal within its memory bound.
+#[test]
+fn objects_changing_at_every_composing_defeat_the_cache_within_the_bounds() {
+    /// The fills each macro holds.
+    const FILLS: usize = 4;
+    /// The composings measured.
+    const COMPOSINGS: u8 = 6;
+    let mut stream = vec![SO];
+    for name in [MACRO, SECOND_MACRO] {
+        stream.extend([DEF_MACRO, name, SO]);
+        for _ in 0..FILLS {
+            stream.extend(fill());
+        }
+        stream.push(END);
+    }
+    let mut canvas = receiver_canvas();
+    let mut terminal = Terminal::new(PALETTE_BITS);
+    terminal.feed(&mut canvas, &stream);
+    terminal.finish(&mut canvas);
+    let quarter = (u16::try_from(RASTER_WIDTH / 2).unwrap(), u16::try_from(RASTER_HEIGHT / 2).unwrap());
+    let corner = |number: u16| {
+        let (column, row) = (i16::try_from(number % 2).unwrap(), i16::try_from(number / 2 % 2).unwrap());
+        (column * i16::try_from(quarter.0).unwrap(), row * i16::try_from(quarter.1).unwrap())
+    };
+    // Both macros are each object's frames, so that a frame change is a new drawing.
+    let all: Vec<Object> = (1..=1000)
+        .map(|number| Object {
+            frames: vec![MACRO, SECOND_MACRO],
+            ..macro_object(number, MACRO, 1, corner(number), quarter)
+        })
+        .collect();
+    let fitting = (1..=all.len())
+        .take_while(|count| {
+            naplps::limits::object_state_bytes(all[..*count].iter()) <= naplps::limits::MAX_OBJECT_STATE_BYTES
+        })
+        .count();
+    let objects = &all[..fitting];
+    terminal.set_objects(objects).unwrap();
+    let budget = Duration::from_nanos(MAX_COMPOSE_WORK * 100) * if cfg!(debug_assertions) { 15 } else { 1 };
+    let mut presented = receiver_canvas();
+    let mut slowest = Duration::ZERO;
+    for composing in 0..COMPOSINGS {
+        for object in objects {
+            let frame = Animation { frame: Some(composing % 2), ..Animation::default() };
+            assert!(terminal.set_animation(object.number, frame));
+        }
+        let start = Instant::now();
+        terminal.compose(&canvas, &mut presented).unwrap();
+        let elapsed = start.elapsed();
+        slowest = slowest.max(elapsed);
+        let (work, stopped) = terminal.compose_work();
+        assert!(work <= MAX_COMPOSE_WORK && stopped, "composing {composing}: {work} units, stopped {stopped}");
+        assert!(elapsed < budget, "composing {composing} took {elapsed:?}, over {budget:?}");
+        let held = terminal.held_bytes();
+        assert!(held <= naplps::limits::MAX_HELD_BYTES, "composing {composing}: {held} bytes held");
+    }
+    println!("{fitting} objects changing at every composing: the slowest composing {slowest:?} (budget {budget:?})");
+}
+
 /// SET & ARC (OUTLINED) or (FILLED) (ANSI X3.110-1983 section 5.3.3.3), with one step: the
 /// whole circle whose diameter runs from the start by the step.
 const SET_ARC_OUTLINED: u8 = 0x2E;
@@ -362,7 +425,8 @@ fn small_objects_moving_far_apart_cost_what_they_changed() {
     /// The move may cost at most a quarter of composing whole. Measured on 13 December 2026:
     /// 162,471 units against 979,371, a sixth, the rest being the circles' outlines, walked
     /// within the rectangle holding both corners; before damage was kept as rectangles apart
-    /// and drawing was clipped early, 1,511,724 against 1,510,968, all of it.
+    /// and drawing was clipped early, 1,511,724 against 1,510,968, all of it. With the object
+    /// cache (DEC-8196, 14 December 2026) the reef is copied, 9,146 units.
     const MOST_SHARE: u64 = 4;
     let far_corner = |side: u16| {
         (

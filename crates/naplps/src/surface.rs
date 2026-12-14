@@ -449,6 +449,39 @@ impl Canvas {
         }
     }
 
+    /// Writes the pixels of `area` that an object's recorded drawing of `rect` wrote
+    /// (`pixels`, an address for each pixel of `rect`, and `written`, a bit for each), as
+    /// [`Canvas::copy_from`] writes a row at a time (the object cache, DEC-8196).
+    pub(crate) fn paste(&mut self, rect: Rect, pixels: &[u8], written: &[u8], area: Rect) {
+        let Some(area) = area.intersection(&rect) else { return };
+        let Some(columns) = self.columns_of(area) else { return };
+        let (Ok(width), Ok(across)) = (usize::try_from(rect.width), usize::try_from(area.x.saturating_sub(rect.x)))
+        else {
+            return;
+        };
+        for y in area.y..area.bottom().min(self.height) {
+            let Some(to) = self.pixels.get_mut(row_of(y, self.width, &columns)) else { continue };
+            let down = usize::try_from(y.saturating_sub(rect.y)).unwrap_or(usize::MAX);
+            let start = down.saturating_mul(width).saturating_add(across);
+            let mut changed: Option<(usize, usize)> = None;
+            for (offset, pixel) in to.iter_mut().enumerate() {
+                let index = start.saturating_add(offset);
+                let Some(bits) = written.get(index / BYTE_BITS) else { break };
+                if bits & bit_of(index) == 0 {
+                    continue;
+                }
+                let Some(entry) = pixels.get(index) else { break };
+                if pixel != entry {
+                    *pixel = *entry;
+                    changed = Some(changed.map_or((offset, offset), |(first, _)| (first, offset)));
+                }
+            }
+            if let Some((first, last)) = changed {
+                self.note_row(area.x, y, first, last);
+            }
+        }
+    }
+
     /// The columns of `rect` on the canvas, `None` for none. [`Canvas::copy_from`] and
     /// [`Canvas::fill_rect`] write a row at a time, noting only the columns they changed as
     /// written, as [`Canvas::set`] notes each pixel: pixel by pixel, with a rectangle union for
@@ -631,6 +664,54 @@ pub(crate) struct Window<'a> {
     last: usize,
     /// [`Surface::clip`], which every primitive asks for, worked out once.
     drawing_clip: Clip,
+    /// Where the pixels written are recorded for the object cache, if they are (DEC-8196).
+    recording: Option<Recording<'a>>,
+}
+
+/// The pixels a window writes inside `rect`, recorded into `pixels`: the colour-map address of
+/// each pixel of the rectangle, row by row from its top left, then a bit for each, set where a
+/// pixel was written (the object cache's entry, DEC-8196).
+struct Recording<'a> {
+    rect: Rect,
+    /// An address for each pixel of `rect`.
+    addresses: &'a mut [u8],
+    /// A bit for each pixel of `rect`.
+    written: &'a mut [u8],
+}
+
+impl Recording<'_> {
+    /// Notes that (`x`, `y`) was set to `entry`.
+    fn note(&mut self, x: u32, y: u32, entry: u8) {
+        if !self.rect.contains(x, y) {
+            return;
+        }
+        let (across, down) = (x.saturating_sub(self.rect.x), y.saturating_sub(self.rect.y));
+        let index = u64::from(down).saturating_mul(u64::from(self.rect.width)).saturating_add(u64::from(across));
+        let Ok(index) = usize::try_from(index) else { return };
+        if let Some(address) = self.addresses.get_mut(index) {
+            *address = entry;
+        }
+        if let Some(bits) = self.written.get_mut(index / BYTE_BITS) {
+            *bits |= bit_of(index);
+        }
+    }
+
+    /// Notes that every pixel of `area` was set to `entry`.
+    fn note_area(&mut self, area: Rect, entry: u8) {
+        for y in area.y..area.bottom() {
+            for x in area.x..area.right() {
+                self.note(x, y, entry);
+            }
+        }
+    }
+}
+
+/// The bits of a byte, for the object cache's bit for each pixel.
+const BYTE_BITS: usize = u8::BITS as usize;
+
+/// The bit of its byte that pixel `index` of a recording has.
+fn bit_of(index: usize) -> u8 {
+    1u8.wrapping_shl(u32::try_from(index % BYTE_BITS).unwrap_or(0))
 }
 
 impl<'a> Window<'a> {
@@ -638,7 +719,17 @@ impl<'a> Window<'a> {
     /// `areas`, which `clip` holds.
     pub(crate) fn new(canvas: &'a mut Canvas, shift: (i64, i64), clip: Rect, areas: &'a [Rect]) -> Self {
         let drawing_clip = drawing_clip(canvas, clip);
-        Self { canvas, shift, clip, areas, last: 0, drawing_clip }
+        Self { canvas, shift, clip, areas, last: 0, drawing_clip, recording: None }
+    }
+
+    /// The same window, recording into `pixels` what it writes inside `rect`
+    /// ([`crate::terminal::object_cache`]): `pixels` holds an address for each pixel of `rect`,
+    /// then a bit for each, cleared.
+    pub(crate) fn recording(mut self, rect: Rect, pixels: &'a mut [u8]) -> Self {
+        let count = usize::try_from(rect.area()).unwrap_or(usize::MAX);
+        let (addresses, written) = pixels.split_at_mut(count.min(pixels.len()));
+        self.recording = Some(Recording { rect, addresses, written });
+        self
     }
 }
 
@@ -692,11 +783,17 @@ impl Surface for Window<'_> {
                 self.last = index;
             }
             self.canvas.set(x, y, entry);
+            if let Some(recording) = &mut self.recording {
+                recording.note(x, y, entry);
+            }
             return;
         }
         for (column, row) in self.canvas.dot_pixels(x, y) {
             if self.clip.contains(column, row) && self.areas.iter().any(|area| area.contains(column, row)) {
                 self.canvas.set(column, row, entry);
+                if let Some(recording) = &mut self.recording {
+                    recording.note(column, row, entry);
+                }
             }
         }
     }
@@ -731,6 +828,9 @@ impl Surface for Window<'_> {
         // costs its rectangle and not the picture.
         for area in self.areas {
             self.canvas.fill_rect(*area, entry);
+            if let Some(recording) = &mut self.recording {
+                recording.note_area(*area, entry);
+            }
         }
     }
 }
