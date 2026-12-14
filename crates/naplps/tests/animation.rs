@@ -906,6 +906,35 @@ fn an_unchanged_object_under_anothers_damage_is_copied_at_a_unit_a_pixel() {
 }
 
 #[test]
+fn an_object_the_cache_dropped_is_drawn_into_every_damage_area_it_reaches() {
+    // DEC-8196 item 1, ANIM-4: object 3, 30 by 30 dots on layer 3, moves and is recorded; with
+    // object 1's whole raster already held, the cache is past its bound and drops object 1, the
+    // least recently used. Two covers far apart, the hidden regions 2 and 4, are then shown, so
+    // that object 1 shows through two damage areas apart: its macro draws again into each, and
+    // the picture is what composing whole shows.
+    let mut page = cached_page();
+    let mut small = object_at(3, 0x21, Rect { x: 100, y: 100, width: 30, height: 30 }, (0, 0));
+    small.layer = 3;
+    let mut second = page.terminal.object(2).unwrap().clone();
+    (second.number, second.x, second.y) = (4, 700, 400);
+    let objects = [page.terminal.object(1).unwrap().clone(), page.terminal.object(2).unwrap().clone(), small, second];
+    page.terminal.set_objects(&objects).unwrap();
+    page.compose();
+    let _ = page.terminal.take_damage();
+    assert!(page.terminal.set_animation(3, Animation { position: Some((140, 100)), ..Animation::default() }));
+    page.compose();
+    let _ = page.terminal.take_damage();
+    for cover in [2, 4] {
+        assert!(page.terminal.set_animation(cover, Animation { shown: Some(true), ..Animation::default() }));
+    }
+    page.compose();
+    let (work, _) = page.terminal.compose_work();
+    let cover = 40 * 30;
+    assert!(work > 2 * cover, "object 1 was drawn by its macro, not copied: {work} units");
+    assert!(same(&page.whole(), &page.presented), "both damage areas show object 1 as composing whole does");
+}
+
+#[test]
 fn the_object_cache_is_forgotten_whenever_what_an_object_draws_may_change() {
     // DEC-8196: after each change, the picture composed by damage, partly copied from the
     // cache, is the picture composed whole by drawing every macro again (ANIM-4). Each change
