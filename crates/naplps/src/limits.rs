@@ -424,18 +424,24 @@ pub const MAX_READING_STATE_BYTES: usize = grown_vector_bytes(MAX_PDI_BYTES, 1)
     .saturating_add(held_allocation((1 << crate::palette::MAX_BITS) * size_of::<bool>()))
     .saturating_add(grown_vector_bytes(blink_pairs(crate::palette::MAX_BITS), size_of::<crate::Blink>()))
     .saturating_add(held_allocation(crate::TELETEXT_SET_COUNT * size_of::<Option<crate::BitmapSet>>()));
+/// The memory a terminal keeps of the colour map it last composed with, at most: the largest
+/// map's colours (TODO-8184).
+/// REQ-7743 item 2, part of the derivation of [`MAX_HELD_BYTES`].
+pub const MAX_COMPOSED_COLOURS_BYTES: usize =
+    held_allocation((1 << crate::palette::MAX_BITS) * size_of::<crate::Rgb>());
 /// The memory a [`crate::Terminal`] or a [`crate::Validator`] holds between calls, at most,
 /// besides the stroke font and the provided sets its caller gives it, which
 /// [`crate::Terminal::held_bytes`] counts as given, and the canvas, which is the caller's: its
-/// own structure, [`MAX_DEFINITION_BYTES`], [`MAX_MACRO_CALL_BYTES`], [`MAX_OBJECT_STATE_BYTES`]
-/// and [`MAX_READING_STATE_BYTES`]: 4,168,269 bytes on a 64-bit target. A server counts each reader
+/// own structure, [`MAX_DEFINITION_BYTES`], [`MAX_MACRO_CALL_BYTES`], [`MAX_OBJECT_STATE_BYTES`],
+/// [`MAX_READING_STATE_BYTES`] and [`MAX_COMPOSED_COLOURS_BYTES`]: 4,169,389 bytes on a 64-bit target. A server counts each reader
 /// at [`crate::Validator::held_bytes`], or at this figure without asking (TODO-6854).
 /// REQ-7743 item 2: the memory bound itself, derived above.
 pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
     .saturating_add(MAX_DEFINITION_BYTES)
     .saturating_add(MAX_MACRO_CALL_BYTES)
     .saturating_add(MAX_OBJECT_STATE_BYTES)
-    .saturating_add(MAX_READING_STATE_BYTES);
+    .saturating_add(MAX_READING_STATE_BYTES)
+    .saturating_add(MAX_COMPOSED_COLOURS_BYTES);
 
 const _: () = assert!(MAX_BITMAP_WIDTH as u32 == u16::BITS);
 const _: () = assert!(MAX_FRAME_NUMBER as usize + 1 == MAX_OBJECT_FRAMES);

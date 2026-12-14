@@ -12,13 +12,13 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use super::{FIRST_CODE, Terminal};
-use crate::Error;
 use crate::limits::{
     DAMAGE_AREAS, LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT,
     RASTER_WIDTH, object_parts_bytes, object_state_bytes, objects_held_bytes,
 };
 use crate::surface::{Canvas, Rect, UnitScreenView, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
+use crate::{Error, Rgb};
 
 /// The last macro code, 7/15 (section 6.2.2: the 96 macro names are 2/0 to 7/15).
 const LAST_CODE: u8 = 0x7F;
@@ -235,6 +235,11 @@ pub(super) struct Scene {
     /// A macro, a DRCS character, a texture or the font changed, so every macro object may
     /// look different.
     pub(super) definitions_changed: bool,
+    /// The colour map's colours when the picture was last composed. An object's macro in
+    /// colour mode 0 draws with the entry whose colour is nearest (ANIM-11), so a change to the
+    /// colour map, by SET COLOR, colour mode 0's own entries, BLINK START or RESET, may change
+    /// what every macro object draws, as a changed definition does (TODO-8184).
+    composed_colours: Vec<Rgb>,
     /// What the last [`Terminal::compose`] spent of [`MAX_COMPOSE_WORK`] (TODO-6844).
     compose_work: Work,
 }
@@ -252,6 +257,7 @@ impl Default for Scene {
             object_pending: Damage::default(),
             whole: true,
             definitions_changed: false,
+            composed_colours: Vec::new(),
         }
     }
 }
@@ -273,6 +279,7 @@ impl Scene {
         crate::limits::vector_bytes(&self.objects)
             .saturating_add(objects)
             .saturating_add(crate::limits::vector_bytes(&self.slots))
+            .saturating_add(crate::limits::vector_bytes(&self.composed_colours))
     }
 
     /// The place in [`Scene::slots`] of object `number`'s slot, or where it would go.
@@ -598,6 +605,11 @@ impl Terminal {
         self.pending_areas(presented).bounds()
     }
 
+    /// Whether the colour map changed since the picture was last composed.
+    fn colours_changed(&self) -> bool {
+        self.palette.colours() != self.scene.composed_colours.as_slice()
+    }
+
     /// What [`Terminal::compose`] would repaint on `presented` now, in its pixels.
     fn pending_areas(&self, presented: &Canvas) -> Damage {
         let whole = presented.whole();
@@ -614,7 +626,7 @@ impl Terminal {
         for area in self.scene.object_pending.areas() {
             areas.add(on_canvas(area));
         }
-        if self.scene.definitions_changed {
+        if self.scene.definitions_changed || self.colours_changed() {
             for (object, placed) in self.drawing_order() {
                 if object.kind == ObjectKind::Macro || matches!(placed.content, Content::Macro(_)) {
                     areas.add(placed.drawn().and_then(on_canvas));
@@ -649,6 +661,9 @@ impl Terminal {
         self.scene.pending = None;
         self.scene.object_pending = Damage::default();
         self.scene.definitions_changed = false;
+        // The map has the same entries for as long as the terminal lives, so the room is kept.
+        self.scene.composed_colours.clear();
+        self.scene.composed_colours.extend_from_slice(self.palette.colours());
         // What the stream changed is inside the area and reaches the picture by this copy.
         self.scene.stream_damage = None;
         let _ = presented.take_written();

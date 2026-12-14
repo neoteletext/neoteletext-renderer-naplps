@@ -780,6 +780,31 @@ fn redefining_a_macro_repaints_the_objects_that_draw_it() {
     assert!(same(&page.whole(), &page.presented));
 }
 
+#[test]
+fn redefining_the_colour_map_repaints_objects_drawn_in_direct_colour() {
+    // ANIM-11, ANIM-4 (TODO-8184): an object's macro in colour mode 0 draws with the entry whose
+    // colour is nearest, so it depends on the colour map; when the stream redefines an entry, the
+    // picture composed by damage is still the picture composed whole.
+    const SET_COLOUR: u8 = 0x3C;
+    // SELECT COLOR with no operand (colour mode 0), SET COLOR white, then a filled rectangle.
+    let mut body = vec![SO, SELECT_COLOUR, SET_COLOUR, 0x7F, POINT_SET];
+    body.extend(pair(0, 0));
+    body.push(RECT_FILLED);
+    body.extend(pair(32, 16));
+    let mut page = Page::new(&define(0x20, &body));
+    page.terminal.set_objects(&[macro_object(1, 0x20, 100, 50)]).unwrap();
+    page.compose();
+    // The stream makes entry 7 black and entry 3 white, so that white is nearest entry 3.
+    let mut stream = vec![SO];
+    stream.extend(select(7));
+    stream.extend([SET_COLOUR, 0x40]);
+    stream.extend(select(3));
+    stream.extend([SET_COLOUR, 0x7F]);
+    page.feed(&stream);
+    page.compose();
+    assert!(same(&page.whole(), &page.presented), "the object still shows the colour map it was drawn with");
+}
+
 // ----- ANIM-4 for objects: the damage property -----------------------------------------------
 
 #[test]
