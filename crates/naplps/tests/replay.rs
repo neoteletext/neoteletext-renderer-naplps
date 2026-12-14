@@ -24,7 +24,9 @@
 
 use std::time::{Duration, Instant};
 
-use naplps::limits::{RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH};
+use naplps::limits::{
+    MAX_COMPOSE_WORK, MAX_HELD_BYTES, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, WORK_CAP, WORK_PER_BYTE,
+};
 use naplps::{Animation, Canvas, Look, Object, ObjectKind, StrokeFont, Terminal, UnitScreenView};
 
 /// The colour map's bits the browser's decoder gives a terminal: 16 entries.
@@ -34,9 +36,13 @@ fn canvas() -> Canvas {
     Canvas::new(RECEIVER_CANVAS_WIDTH, RECEIVER_CANVAS_HEIGHT, UnitScreenView::NEOTELETEXT).unwrap()
 }
 
+fn font() -> StrokeFont {
+    StrokeFont::parse(include_str!("../../../fonts/neoteletext.strokes")).unwrap()
+}
+
 fn terminal() -> Terminal {
     let mut terminal = Terminal::new(PALETTE_BITS);
-    terminal.set_font(StrokeFont::parse(include_str!("../../../fonts/neoteletext.strokes")).unwrap());
+    terminal.set_font(font());
     terminal
 }
 
@@ -103,6 +109,15 @@ fn state(text: &str) -> Option<Animation> {
 struct Replayed {
     /// Each composing's time and work.
     composings: Vec<(Duration, u64)>,
+    /// The most the stream's drawing spent beyond what its bytes had earned, against
+    /// [`WORK_CAP`]: the share of its allowance it came nearest to using.
+    stream_peak: u64,
+    /// The most memory the terminal held, without the font it was given, against
+    /// [`MAX_HELD_BYTES`].
+    held_peak: usize,
+    /// A hash of the composed picture at the end (FNV-1a over its pixels), to compare
+    /// renderers by.
+    picture: u64,
     /// The objects at the end, with their last states.
     objects: Vec<(Object, Option<Animation>)>,
 }
@@ -117,11 +132,17 @@ fn replay(capture: &str) -> Replayed {
     let mut objects: Vec<Object> = Vec::new();
     let mut states: std::collections::BTreeMap<u16, Option<Animation>> = std::collections::BTreeMap::new();
     let mut composings = Vec::new();
+    let (mut stream_bytes, mut stream_peak, mut held_peak) = (0u64, 0u64, 0usize);
+    let font_bytes = font().held_bytes();
     for line in &lines[first..] {
         let fields: Vec<&str> = line.split(' ').collect();
         match fields[0] {
             "S" => {
-                let _ = terminal.feed(&mut background, &bytes(fields[1]));
+                let fed = bytes(fields[1]);
+                let _ = terminal.feed(&mut background, &fed);
+                stream_bytes += fed.len() as u64;
+                stream_peak = stream_peak.max(terminal.work_spent().saturating_sub(stream_bytes * WORK_PER_BYTE));
+                held_peak = held_peak.max(terminal.held_bytes() - font_bytes);
             }
             "O" => objects.clear(),
             "o" => {
@@ -153,6 +174,7 @@ fn replay(capture: &str) -> Replayed {
                 let start = Instant::now();
                 terminal.compose(&background, &mut presented).unwrap();
                 composings.push((start.elapsed(), terminal.compose_work().0));
+                held_peak = held_peak.max(terminal.held_bytes() - font_bytes);
                 let _ = terminal.take_damage();
             }
             _ => {}
@@ -160,7 +182,11 @@ fn replay(capture: &str) -> Replayed {
     }
     let objects =
         objects.into_iter().map(|object| (object.clone(), states.get(&object.number).copied().flatten())).collect();
-    Replayed { composings, objects }
+    let picture = presented
+        .pixels()
+        .iter()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, pixel| (hash ^ u64::from(*pixel)).wrapping_mul(0x0100_0000_01b3));
+    Replayed { composings, stream_peak, held_peak, picture, objects }
 }
 
 /// Replays the capture `NAPLPS_CAPTURE` names, printing each composing's time and work in
@@ -170,7 +196,18 @@ fn replay(capture: &str) -> Replayed {
 fn a_captured_page_composes() {
     let path = std::env::var("NAPLPS_CAPTURE").expect("NAPLPS_CAPTURE names a capture");
     let capture = std::fs::read_to_string(&path).unwrap();
-    let replayed = replay(&capture);
+    // Each `N` begins a new terminal: every one is replayed, the figures over them all, and
+    // the objects of the last.
+    let mut replayed = replay(&capture);
+    let lines: Vec<&str> = capture.lines().collect();
+    let starts: Vec<usize> =
+        (0..lines.len()).filter(|&at| lines[at].strip_prefix("naplps-cap ").unwrap_or(lines[at]) == "N").collect();
+    for pair in starts.windows(2) {
+        let earlier = replay(&lines[pair[0]..pair[1]].join("\n"));
+        replayed.composings.extend(earlier.composings);
+        replayed.stream_peak = replayed.stream_peak.max(earlier.stream_peak);
+        replayed.held_peak = replayed.held_peak.max(earlier.held_peak);
+    }
     let mut times: Vec<f64> = replayed.composings.iter().map(|(time, _)| time.as_secs_f64() * 1000.0).collect();
     let total: f64 = times.iter().sum();
     let work: u64 = replayed.composings.iter().map(|(_, work)| work).sum();
@@ -184,6 +221,19 @@ fn a_captured_page_composes() {
         times.last().copied().unwrap_or(0.0),
         work / count as u64,
         total * 1e6 / work.max(1) as f64
+    );
+    println!("the composed picture at the end hashes to {:016x}", replayed.picture);
+    let percent = |used: f64, bound: f64| used * 100.0 / bound;
+    let worst_work = replayed.composings.iter().map(|(_, work)| *work).max().unwrap_or(0);
+    println!(
+        "peaks against the bounds: composing work {worst_work} units, {:.2} % of MAX_COMPOSE_WORK; \
+         stream work beyond its bytes' earning {} units, {:.2} % of WORK_CAP; memory held {} bytes, {:.2} % of \
+         MAX_HELD_BYTES",
+        percent(worst_work as f64, MAX_COMPOSE_WORK as f64),
+        replayed.stream_peak,
+        percent(replayed.stream_peak as f64, WORK_CAP as f64),
+        replayed.held_peak,
+        percent(replayed.held_peak as f64, MAX_HELD_BYTES as f64)
     );
     // Each object alone, in its last state, composed whole over the same stream.
     let mut alone = Vec::new();
