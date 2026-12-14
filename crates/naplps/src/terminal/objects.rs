@@ -709,7 +709,7 @@ impl Terminal {
                     let across = i64::from(placed.x).saturating_sub(i64::from(origin_x));
                     let down = i64::from(placed.y).saturating_sub(i64::from(origin_y));
                     let shift = raster_shift(across, down, width, height, view);
-                    self.draw_macro(&mut Window { canvas: presented, shift, clip, areas: &reached }, code, &mut work);
+                    self.draw_macro(&mut Window::new(presented, shift, clip, &reached), code, &mut work);
                 }
             }
         }

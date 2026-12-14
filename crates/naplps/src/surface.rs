@@ -572,14 +572,48 @@ pub(crate) trait Surface {
 /// It reads nothing back, so that what an object draws never depends on what lies outside the
 /// rectangle being repainted, and a damage repaint equals a whole one (ANIM-4).
 pub(crate) struct Window<'a> {
-    pub(crate) canvas: &'a mut Canvas,
+    canvas: &'a mut Canvas,
     /// The move across and down, in sub-pixels of the canvas ([`raster_shift`]).
-    pub(crate) shift: (i64, i64),
+    shift: (i64, i64),
     /// The rectangle holding every area.
-    pub(crate) clip: Rect,
+    clip: Rect,
     /// The rectangles of the canvas being repainted, inside `clip`, which do not overlap: only
     /// their pixels are written.
-    pub(crate) areas: &'a [Rect],
+    areas: &'a [Rect],
+    /// The area the last pixel written fell in, tried first: a drawing writes runs of pixels,
+    /// and finding a pixel's area among them all for each pixel was a fifth of the Reef Minute
+    /// page's composing time (TODO-8190, December 2026).
+    last: usize,
+    /// [`Surface::clip`], which every primitive asks for, worked out once.
+    drawing_clip: Clip,
+}
+
+impl<'a> Window<'a> {
+    /// An object's window onto `canvas`, its drawing moved by `shift`, writing only inside
+    /// `areas`, which `clip` holds.
+    pub(crate) fn new(canvas: &'a mut Canvas, shift: (i64, i64), clip: Rect, areas: &'a [Rect]) -> Self {
+        let drawing_clip = drawing_clip(canvas, clip);
+        Self { canvas, shift, clip, areas, last: 0, drawing_clip }
+    }
+}
+
+/// The drawing's pixels holding a canvas pixel of `clip`: a drawing pixel is a dot of `dot` by
+/// `dot` canvas pixels ([`Canvas::dot_pixels`]).
+fn drawing_clip(canvas: &Canvas, clip: Rect) -> Clip {
+    let dot = canvas.dot;
+    let within = |value: u32| i32::try_from(value.checked_div(dot).unwrap_or(value)).unwrap_or(i32::MAX);
+    let whole = Clip {
+        left: 0,
+        top: 0,
+        right: Surface::width(canvas).saturating_sub(1),
+        bottom: Surface::height(canvas).saturating_sub(1),
+    };
+    Clip {
+        left: within(clip.x).max(whole.left),
+        top: within(clip.y).max(whole.top),
+        right: within(clip.right().saturating_sub(1)).min(whole.right),
+        bottom: within(clip.bottom().saturating_sub(1)).min(whole.bottom),
+    }
 }
 
 impl Surface for Window<'_> {
@@ -603,6 +637,18 @@ impl Surface for Window<'_> {
     }
     fn put(&mut self, x: i32, y: i32, entry: u8) {
         let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else { return };
+        if self.canvas.dot == 1 {
+            // A drawing pixel is a canvas pixel.
+            if !self.clip.contains(x, y) {
+                return;
+            }
+            if !self.areas.get(self.last).is_some_and(|area| area.contains(x, y)) {
+                let Some(index) = self.areas.iter().position(|area| area.contains(x, y)) else { return };
+                self.last = index;
+            }
+            self.canvas.set(x, y, entry);
+            return;
+        }
         for (column, row) in self.canvas.dot_pixels(x, y) {
             if self.clip.contains(column, row) && self.areas.iter().any(|area| area.contains(column, row)) {
                 self.canvas.set(column, row, entry);
@@ -612,23 +658,9 @@ impl Surface for Window<'_> {
     fn get(&self, _x: i32, _y: i32) -> Option<u8> {
         None
     }
-    /// The drawing's pixels holding a canvas pixel of the rectangle: a drawing pixel is a dot
-    /// of `dot` by `dot` canvas pixels ([`Canvas::dot_pixels`]).
+    /// The drawing's pixels holding a canvas pixel of the rectangle ([`drawing_clip`]).
     fn clip(&self) -> Clip {
-        let dot = self.canvas.dot;
-        let within = |value: u32| i32::try_from(value.checked_div(dot).unwrap_or(value)).unwrap_or(i32::MAX);
-        let whole = Clip {
-            left: 0,
-            top: 0,
-            right: Surface::width(self.canvas).saturating_sub(1),
-            bottom: Surface::height(self.canvas).saturating_sub(1),
-        };
-        Clip {
-            left: within(self.clip.x).max(whole.left),
-            top: within(self.clip.y).max(whole.top),
-            right: within(self.clip.right().saturating_sub(1)).min(whole.right),
-            bottom: within(self.clip.bottom().saturating_sub(1)).min(whole.bottom),
-        }
+        self.drawing_clip
     }
     /// The columns of the areas row `row` crosses, from the leftmost to the rightmost.
     fn row_span(&self, row: i32) -> Option<(i32, i32)> {
