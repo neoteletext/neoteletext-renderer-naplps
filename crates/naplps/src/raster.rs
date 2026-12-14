@@ -244,6 +244,9 @@ pub(crate) struct Fill<'a> {
     last_line: i32,
     /// The pel brush's width and height in pixels ([`pel_pixels`]), with which edges are stroked.
     brush: (i32, i32),
+    /// For a mask pattern, the mask's column for each pixel column of one tile, mirrored when the
+    /// mask is, so that a row is coloured without dividing for each pixel (TODO-8188).
+    mask_columns: Vec<u32>,
 }
 
 /// What a fill draws each pixel by.
@@ -298,7 +301,103 @@ impl<'a> Fill<'a> {
                 _ => Pattern::Undefined,
             },
         };
-        Self { style, pattern, last_line: surface.height().saturating_sub(1), brush: pel_pixels(surface, style.pel) }
+        let mask_columns = match pattern {
+            Pattern::Mask { mask, width, mirror_x, .. } => (0..width)
+                .map(|mx| {
+                    let mx = if mirror_x { width - 1 - mx } else { mx };
+                    u32::try_from(mx.saturating_mul(i64::from(mask.width())) / width).unwrap_or(u32::MAX)
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
+        Self {
+            style,
+            pattern,
+            last_line: surface.height().saturating_sub(1),
+            brush: pel_pixels(surface, style.pel),
+            mask_columns,
+        }
+    }
+
+    /// Gives `put` the colour of each pixel from `x0` to `x1` of row `y` that [`Fill::colour`]
+    /// gives one, the same colours, with what depends on the row worked out once and the bands
+    /// and mask columns stepped along it rather than divided for each pixel: the divisions of
+    /// `colour` were a sixth of the Reef Minute page's composing time (TODO-8188, December 2026).
+    /// Hatching registered from a column left of the surface takes `colour` itself, since its
+    /// bands are counted from column 0 by truncating division.
+    #[allow(
+        clippy::arithmetic_side_effects,
+        reason = "pixel geometry: columns and rows are within 2^27, band and mask sizes at least one, and a band or tile counter never passes its size"
+    )]
+    pub(crate) fn row(&self, y: i32, x0: i32, x1: i32, mut put: impl FnMut(i32, u8)) {
+        if x0 > x1 {
+            return;
+        }
+        let from_bottom = self.last_line.saturating_sub(y);
+        let pick = |on: bool| if on { Some(self.style.colour) } else { self.style.background };
+        match self.pattern {
+            Pattern::Solid => {
+                for x in x0..=x1 {
+                    put(x, self.style.colour);
+                }
+            }
+            Pattern::Undefined => {
+                if let Some(entry) = self.style.background {
+                    for x in x0..=x1 {
+                        put(x, entry);
+                    }
+                }
+            }
+            Pattern::Horizontal(pel_h) => {
+                if let Some(entry) = pick((from_bottom / pel_h) % 2 == 0) {
+                    for x in x0..=x1 {
+                        put(x, entry);
+                    }
+                }
+            }
+            Pattern::Vertical(_) | Pattern::Cross(..) if x0 < 0 => {
+                for x in x0..=x1 {
+                    if let Some(entry) = self.colour(x, y) {
+                        put(x, entry);
+                    }
+                }
+            }
+            Pattern::Vertical(pel_w) | Pattern::Cross(pel_w, _) => {
+                let row_on = match self.pattern {
+                    Pattern::Cross(_, pel_h) => (from_bottom / pel_h) % 2 == 0,
+                    _ => false,
+                };
+                let (mut band, mut within) = (x0 / pel_w, x0 % pel_w);
+                for x in x0..=x1 {
+                    if let Some(entry) = pick(row_on || band % 2 == 0) {
+                        put(x, entry);
+                    }
+                    within += 1;
+                    if within == pel_w {
+                        within = 0;
+                        band += 1;
+                    }
+                }
+            }
+            Pattern::Mask { mask, width, height, mirror_y, .. } => {
+                let mut my = i64::from(from_bottom).rem_euclid(height);
+                if mirror_y {
+                    my = height - 1 - my;
+                }
+                let by = i64::from(mask.height()) - 1 - my.saturating_mul(i64::from(mask.height())) / height;
+                let mut mx = usize::try_from(i64::from(x0).rem_euclid(width)).unwrap_or(0);
+                for x in x0..=x1 {
+                    let bx = self.mask_columns.get(mx).copied().unwrap_or(u32::MAX);
+                    if let Some(entry) = pick(mask.bit(i64::from(bx), by)) {
+                        put(x, entry);
+                    }
+                    mx += 1;
+                    if mx == self.mask_columns.len() {
+                        mx = 0;
+                    }
+                }
+            }
+        }
     }
 
     /// The colour the fill gives the pixel at (`x`, `y`), if any.
@@ -401,11 +500,7 @@ fn stamp_fill(surface: &mut dyn Surface, fill: &Fill<'_>, x: i32, y: i32) -> boo
     }
     if surface.keeps_pixels() {
         for row in y0..=y1 {
-            for column in x0..=x1 {
-                if let Some(entry) = fill.colour(column, row) {
-                    surface.put(column, row, entry);
-                }
-            }
+            fill.row(row, x0, x1, |column, entry| surface.put(column, row, entry));
         }
     }
     true
@@ -463,14 +558,12 @@ fn fill_scanlines(
                 if !surface.keeps_pixels() {
                     continue;
                 }
-                for column in first..=last {
-                    let x = i32::try_from(column).unwrap_or(0);
-                    if keep(column * SUBPIXELS + half, centre)
-                        && let Some(entry) = fill.colour(x, row)
-                    {
+                let (first, last) = (i32::try_from(first).unwrap_or(0), i32::try_from(last).unwrap_or(-1));
+                fill.row(row, first, last, |x, entry| {
+                    if keep(i64::from(x) * SUBPIXELS + half, centre) {
                         surface.put(x, row, entry);
                     }
-                }
+                });
             }
         }
     }
@@ -683,15 +776,13 @@ pub(crate) fn arc(
             if !surface.keeps_pixels() {
                 continue;
             }
-            for column in left..=right {
-                let centre = (column * SUBPIXELS, row * SUBPIXELS);
+            let y = clamp_i32(row);
+            colours.row(y, clamp_i32(left), clamp_i32(right), |x, entry| {
+                let centre = (i64::from(x) * SUBPIXELS, row * SUBPIXELS);
                 if ellipse.contains(centre) && on_arc(centre) {
-                    let (x, y) = (i32::try_from(column).unwrap_or(0), i32::try_from(row).unwrap_or(0));
-                    if let Some(entry) = colours.colour(x, y) {
-                        surface.put(x, y, entry);
-                    }
+                    surface.put(x, y, entry);
                 }
-            }
+            });
         }
         let Some(pixels) = ellipse.paid_pixels(surface, Some(colours.brush)) else { return };
         for (x, y) in pixels {
