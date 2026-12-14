@@ -265,6 +265,9 @@ pub struct Terminal {
     /// This terminal is executing an object's macro (animation.md ANIM-11): the commands that
     /// would change the stream's state or the colour map have no effect.
     in_object: bool,
+    /// An object's macro run in this terminal drew with the colour-map entry nearest a colour
+    /// (colour mode 0, ANIM-11), so what it drew depends on the colour map (TODO-8184).
+    drew_nearest_colour: bool,
     /// The objects over the stream's picture, their animation state and the damage.
     scene: objects::Scene,
     /// The picture's title for page lists, never drawn (DEC-6638 item 3).
@@ -367,6 +370,7 @@ impl Terminal {
             frames: Vec::new(),
             waited: false,
             in_object: false,
+            drew_nearest_colour: false,
             scene: objects::Scene::default(),
             title: None,
             diagnostics: Diagnostics::default(),
@@ -1570,8 +1574,12 @@ impl Terminal {
                 if let Some(colour) = reader.colour(domain) {
                     // An object's macro redefines no entry of the colour map (ANIM-11): it draws
                     // with the entry whose colour is nearest.
-                    self.colour =
-                        if self.in_object { self.palette.nearest(colour) } else { self.palette.allocate(colour) };
+                    self.colour = if self.in_object {
+                        self.drew_nearest_colour = true;
+                        self.palette.nearest(colour)
+                    } else {
+                        self.palette.allocate(colour)
+                    };
                 }
             }
             Mode::Map | Mode::MapWithBackground if self.in_object => {}

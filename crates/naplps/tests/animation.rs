@@ -820,6 +820,26 @@ fn redefining_the_colour_map_repaints_objects_drawn_in_direct_colour() {
     assert!(same(&page.whole(), &page.presented), "the object still shows the colour map it was drawn with");
 }
 
+#[test]
+fn redefining_the_colour_map_repaints_nothing_when_no_object_draws_in_direct_colour() {
+    // ANIM-4, ANIM-11 (TODO-8184): an object's macro that selects colour-map entries draws the
+    // same addresses whatever their colours, so a change to the colour map, which presentation
+    // shows by itself, repaints no object. The Reef Minute page lights its reef by its colour
+    // map at every composing; repainting every object each time cost it 43 % more.
+    const SET_COLOUR: u8 = 0x3C;
+    let mut page = Page::new(&small_macro());
+    page.terminal.set_objects(&[macro_object(1, 0x20, 100, 50)]).unwrap();
+    page.compose();
+    let _ = page.terminal.take_damage();
+    let mut stream = vec![SO];
+    stream.extend(select(3));
+    stream.extend([SET_COLOUR, 0x40]);
+    page.feed(&stream);
+    assert_eq!(page.terminal.pending(&page.presented), None, "nothing is to be repainted");
+    assert_eq!(page.compose(), None, "composing repaints nothing");
+    assert!(same(&page.whole(), &page.presented));
+}
+
 // ----- ANIM-4 for objects: the damage property -----------------------------------------------
 
 #[test]

@@ -240,6 +240,13 @@ pub(super) struct Scene {
     /// colour map, by SET COLOR, colour mode 0's own entries, BLINK START or RESET, may change
     /// what every macro object draws, as a changed definition does (TODO-8184).
     composed_colours: Vec<Rgb>,
+    /// Some object of the picture was drawn by a macro looking up the nearest colour, so a
+    /// change to the colour map must repaint the macro objects. Without it, a page that changes
+    /// its colour map at every composing, as the Reef Minute page lights its reef, repainted
+    /// every object each time for nothing: 4.44 milliseconds a composing became 6.34 on oldvga.
+    /// It is worked out again whenever every object is drawn (whole, or after a definition
+    /// changed), and is kept set when a composing stops at its allowance.
+    colour_dependent: bool,
     /// What the last [`Terminal::compose`] spent of [`MAX_COMPOSE_WORK`] (TODO-6844).
     compose_work: Work,
 }
@@ -258,6 +265,7 @@ impl Default for Scene {
             whole: true,
             definitions_changed: false,
             composed_colours: Vec::new(),
+            colour_dependent: false,
         }
     }
 }
@@ -631,7 +639,7 @@ impl Terminal {
         for area in self.scene.object_pending.areas() {
             areas.add(on_canvas(area));
         }
-        if self.scene.definitions_changed || self.colours_changed() {
+        if self.scene.definitions_changed || (self.scene.colour_dependent && self.colours_changed()) {
             for (object, placed) in self.drawing_order() {
                 if object.kind == ObjectKind::Macro || matches!(placed.content, Content::Macro(_)) {
                     areas.add(placed.drawn().and_then(on_canvas));
@@ -663,6 +671,11 @@ impl Terminal {
         let areas = self.pending_areas(presented);
         let Some(bounds) = areas.bounds() else { return Ok(None) };
         let whole = core::mem::take(&mut self.scene.whole);
+        // Every object on the picture is drawn now, so whether any depends on the colour map is
+        // found again.
+        if whole || self.scene.definitions_changed {
+            self.scene.colour_dependent = false;
+        }
         self.scene.pending = None;
         self.scene.object_pending = Damage::default();
         self.scene.definitions_changed = false;
@@ -710,6 +723,8 @@ impl Terminal {
                 }
             }
         }
+        // An object left undrawn may depend on the colour map.
+        self.scene.colour_dependent |= work.stopped();
         self.scene.compose_work = work;
         // A canvas composed into for the first time holds nothing the caller has seen.
         let changed = if whole { Some(bounds) } else { presented.take_written() };
@@ -745,6 +760,7 @@ impl Terminal {
         state.run(window, &[], false);
         state.end(window);
         *work = state.work;
+        self.scene.colour_dependent |= state.drew_nearest_colour;
         self.exchange_definitions(&mut state);
     }
 
