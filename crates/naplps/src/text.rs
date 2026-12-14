@@ -98,6 +98,68 @@ pub(crate) struct Ink {
     pub(crate) field_from: i64,
 }
 
+/// Where pixels lie in a character field, in fractions of [`FIELD_ONE`] along its width and its
+/// height. Each axis runs along x or along y at every rotation ([`Field::axes`]), so a pixel's
+/// fraction along each axis depends on its column alone or on its row alone: the fractions are
+/// worked out once for each column and once for each row, not with two divisions for each
+/// pixel, which took a third of the Reef Minute page's composing time (TODO-8187, December
+/// 2026). Each is the quotient the pixel's own sum gives, since the axis's other component is
+/// zero.
+struct Fractions {
+    /// The width's and the height's vectors, in sub-pixels.
+    vectors: ((i64, i64), (i64, i64)),
+    /// Their squared lengths, neither zero.
+    lengths: (i64, i64),
+    /// The fractions along x of each column of the box, from its left; empty for axes that are
+    /// not along x and y, which [`Field::axes`] never makes.
+    columns: Vec<(i64, i64)>,
+}
+
+#[allow(
+    clippy::arithmetic_side_effects,
+    reason = "pixel geometry inside one character field: coordinates within 2^27 sub-pixels, field fractions within 2^16, products within i64"
+)]
+impl Fractions {
+    /// The fractions of a box whose columns lie `across` sub-pixels right of the field's corner.
+    fn new(vectors: ((i64, i64), (i64, i64)), lengths: (i64, i64), across: impl Iterator<Item = i64>) -> Self {
+        let (u_vector, v_vector) = vectors;
+        let aligned = |vector: (i64, i64)| vector.0 == 0 || vector.1 == 0;
+        let columns = if aligned(u_vector) && aligned(v_vector) {
+            across
+                .map(|across| {
+                    (across * u_vector.0 * FIELD_ONE / lengths.0, across * v_vector.0 * FIELD_ONE / lengths.1)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        Self { vectors, lengths, columns }
+    }
+
+    /// The fractions of a row `down` sub-pixels below the field's corner that the axes along y
+    /// give.
+    fn along_y(&self, down: i64) -> (i64, i64) {
+        let ((_, u_down), (_, v_down)) = self.vectors;
+        (down * u_down * FIELD_ONE / self.lengths.0, down * v_down * FIELD_ONE / self.lengths.1)
+    }
+
+    /// The fractions of the pixel in column `index` of the box, `across` sub-pixels right of
+    /// the field's corner and `down` below it, whose row's [`Fractions::along_y`] is `along_y`.
+    fn at(&self, index: usize, across: i64, down: i64, along_y: (i64, i64)) -> (i64, i64) {
+        let (u_vector, v_vector) = self.vectors;
+        if let Some(along_x) = self.columns.get(index) {
+            return (
+                if u_vector.1 == 0 { along_x.0 } else { along_y.0 },
+                if v_vector.1 == 0 { along_x.1 } else { along_y.1 },
+            );
+        }
+        (
+            (across * u_vector.0 + down * u_vector.1) * FIELD_ONE / self.lengths.0,
+            (across * v_vector.0 + down * v_vector.1) * FIELD_ONE / self.lengths.1,
+        )
+    }
+}
+
 /// Draws one character: paid for first by the pixels of its field's box and, for a stroke
 /// glyph, by the pen's pixels along each stroke (TODO-6844); nothing is drawn when that cannot
 /// be paid for.
@@ -153,11 +215,13 @@ pub(crate) fn draw(surface: &mut dyn Surface, field: Field, shape: &Shape<'_>, i
     // axes are along x or y at every rotation, so a length is the sum of the components).
     let half_u = FIELD_ONE * SUBPIXELS / (2 * (u_vector.0.abs() + u_vector.1.abs())).max(1);
     let half_v = FIELD_ONE * SUBPIXELS / (2 * (v_vector.0.abs() + v_vector.1.abs())).max(1);
+    let across = |column: i64| column * SUBPIXELS + half - origin.0;
+    let fractions = Fractions::new((u_vector, v_vector), (u_length, v_length), (left..=right).map(across));
     for row in top..=bottom {
-        for column in left..=right {
-            let offset = (column * SUBPIXELS + half - origin.0, row * SUBPIXELS + half - origin.1);
-            let u = (offset.0 * u_vector.0 + offset.1 * u_vector.1) * FIELD_ONE / u_length;
-            let v = (offset.0 * v_vector.0 + offset.1 * v_vector.1) * FIELD_ONE / v_length;
+        let down = row * SUBPIXELS + half - origin.1;
+        let along_y = fractions.along_y(down);
+        for (index, column) in (left..=right).enumerate() {
+            let (u, v) = fractions.at(index, across(column), down, along_y);
             if !(0..FIELD_ONE).contains(&u) || !(0..FIELD_ONE).contains(&v) {
                 continue;
             }
