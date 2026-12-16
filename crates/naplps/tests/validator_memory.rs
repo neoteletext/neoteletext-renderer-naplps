@@ -15,7 +15,7 @@
 
 mod common;
 
-use naplps::limits::{MAX_ALL_MACRO_BYTES, MAX_HELD_BYTES};
+use naplps::limits::MAX_HELD_BYTES;
 use naplps::{Event, Refusal, Validator};
 
 /// Validators kept at once, so that what each holds outweighs the allocator's rounding.
@@ -49,7 +49,7 @@ fn validators_hold_no_more_than_they_report_and_the_bound() {
     let validator = &validators[0];
     assert_eq!(validator.diagnostics().count(Refusal::MacroTooDeep), 1, "a macro nested to the limit");
     assert_eq!(validator.diagnostics().count(Refusal::MacrosFull), 0, "the macros fill the limit exactly");
-    assert_eq!(validator.defined_macros().iter().filter(|on| **on).count(), MAX_ALL_MACRO_BYTES / 4096);
+    assert_eq!(validator.defined_macros().iter().filter(|on| **on).count(), common::HEAVIEST_MACROS);
     let reported: usize = validators.iter().map(Validator::held_bytes).sum();
     println!(
         "{VALIDATORS} validators reading the heaviest stream grew the resident size by {grown} bytes; they report {reported} ({} each); the bound is {MAX_HELD_BYTES} each",

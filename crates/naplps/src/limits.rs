@@ -6,15 +6,36 @@
 /// REQ-7743 items 4 and 2: section 5.5 leaves infinite loops to the application ("It is
 /// essential that the application layer assume responsibility for infinite loops"), and this
 /// is that guard. A level holds a reference and a position, 16 bytes ([`MAX_MACRO_CALL_BYTES`]),
-/// and what expansion costs is paid from the work allowance ([`MACRO_BYTE_WORK`]), so the
-/// figure, the VT340 manual's macrograph nesting, is not set by memory; it is not measured.
-pub const MAX_MACRO_DEPTH: usize = 16;
+/// and what expansion costs is paid from the work allowance ([`MACRO_BYTE_WORK`]).
+///
+/// [`DEFINABLE_CODES`], 96 (DEC-8338; it was 16, the VT340 manual's macrograph nesting, never
+/// measured): every chain of distinct macros the standard can define (section 5.5, "Up to 96
+/// macros") nests whole. A macro has no condition, so a stack of more than 96 holds one macro
+/// inside itself and loops for ever; only such loops are cut, which is what section 5.5 asks
+/// the application to guard. Measured on 16 December 2026 on foundintelquiet4060 (`x86_64`,
+/// release build), with a stream calling 1,000 times a macro that calls itself: at 16, 96, 256
+/// and 1,000 levels the terminal took 0.34, 1.8, 4.8 and 19 milliseconds and held 4,146, 5,938,
+/// 7,986 and 20,274 bytes; a macro calling itself twice reaches [`WORK_CAP`] from 23 levels and
+/// stopped there in 1.2 seconds at each of 96, 256 and 1,000, so the work allowance, not the
+/// depth, bounds its time. The converter ([`crate::widen`]) looks ahead through nested calls once
+/// a level at each call, so the same stream took it 0.04, 1.6, 12 and 170 seconds: 96 keeps that
+/// authoring tool usable on a hostile stream (TODO-8355), where 256 and 1,000 do not.
+pub const MAX_MACRO_DEPTH: usize = DEFINABLE_CODES;
 /// Bytes all macro definitions together may hold.
-/// REQ-7743 item 2: the memory of every definition, counted in [`MAX_DEFINITION_BYTES`]; 21
-/// times the reference total of Table D1 item 11 ("total storage of macro definitions and
-/// DRCS characters shall not require more than 3 kilobytes (3072 bytes)"), which a period page
-/// kept to.
-pub const MAX_ALL_MACRO_BYTES: usize = 65_536;
+/// REQ-7743 item 2: the memory of every definition, counted in [`MAX_DEFINITION_BYTES`].
+///
+/// [`MAX_PICTURE_STREAM_BYTES`], 1 MiB (DEC-8338; it was 65,536, 21 times Table D1 item 11's
+/// reference total of 3 kilobytes for macros and DRCS characters together, never measured
+/// against pages): no picture a NeoTeletext page carries can define more, so a carried
+/// picture's definitions are always held whole, and only a stream that goes on past a picture's
+/// length (a script's, or a channel's stream that is never ended) can meet it. Measured on 16
+/// December 2026: the neoteletext-channel-naplpsdemo pages' peak is 24,194 bytes (Reef Minute,
+/// page 108, a whole game in the script runner; its capture's stream 17,783), its other script
+/// pages at most 471 (page 104), and its 182 pictures at most 75; so 1 MiB is 43 times the most
+/// any page defines. Defining all of it took 5.3 milliseconds on foundintelquiet4060, and it
+/// adds about 3 MiB to [`MAX_HELD_BYTES`] (the definitions, and one being defined grown up to
+/// this size), for machines the owner rules have gigabytes of memory.
+pub const MAX_ALL_MACRO_BYTES: usize = MAX_PICTURE_STREAM_BYTES;
 /// Data bytes one PDI may carry; more are dropped (section 5.3.1: the standard sets no limit,
 /// but a polygon of 4096 vertices at 8 bytes each fits).
 /// REQ-7743 item 2: the operand buffer, derived from [`MAX_VERTICES`].

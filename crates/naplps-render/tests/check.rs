@@ -13,11 +13,8 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-use common::{DEF_MACRO, END, macro_rectangle, rectangle};
-
-/// The most bytes the renderer's macros may hold together, and so the longest definition it
-/// keeps (`naplps::limits::MAX_ALL_MACRO_BYTES`).
-const MAX_ALL_MACRO_BYTES: usize = 65_536;
+use common::{SO, macro_rectangle, rectangle};
+use naplps::limits::MAX_PDI_BYTES;
 
 /// Writes `bytes` (and `objects`, if any) to files of the test's own and runs the check on them
 /// with `extra` options.
@@ -76,13 +73,15 @@ fn bytes_passed_over_are_reported_without_failing() {
 
 #[test]
 fn a_refusal_is_reported_and_exits_one() {
-    let mut page = vec![DEF_MACRO, 0x21];
-    page.extend(std::iter::repeat_n(0x41, MAX_ALL_MACRO_BYTES + 2));
-    page.push(END);
+    // A PDI's operands two bytes past the limit (a macro definition cannot be: every macro byte
+    // of a page the tool reads is held, DEC-8338), run by the byte after them.
+    let mut page = vec![SO, 0x31];
+    page.extend(std::iter::repeat_n(0x40, MAX_PDI_BYTES + 2));
+    page.push(0x0F);
     let output = check("refused", &page, None, &[]);
     let report = stdout(&output);
     assert_eq!(output.status.code(), Some(1), "{report}");
-    assert!(report.contains("REFUSED a macro definition longer than the limit: 2"), "{report}");
+    assert!(report.contains("REFUSED PDI operands beyond the limit: 2"), "{report}");
     assert!(report.contains("the first refusal at offset"), "{report}");
     assert!(report.ends_with("result: refused\n"), "{report}");
 }

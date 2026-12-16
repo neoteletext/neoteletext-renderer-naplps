@@ -48,7 +48,11 @@ fn exponential_macros() -> Vec<u8> {
 fn a_stream_past_its_work_allowance_is_refused_by_both() {
     let bytes = exponential_macros();
     let (terminal, terminal_events) = terminal_reading(&bytes);
+    // The same font as the terminal's: the deepest macro draws a character, which the 96 levels
+    // of nesting reach (DEC-8338; the 16 levels before cut the chain one level short of it), and
+    // a character's work is its strokes'.
     let mut validator = Validator::new();
+    validator.set_font(StrokeFont::parse(include_str!("../../../fonts/neoteletext.strokes")).unwrap());
     let events = validator.feed(&bytes);
     assert!(events.contains(&Event::WorkLimitReached));
     assert_eq!(events, terminal_events);

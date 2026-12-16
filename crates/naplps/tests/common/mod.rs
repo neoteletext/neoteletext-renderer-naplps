@@ -4,6 +4,8 @@
 
 use naplps::limits::{DEFINABLE_CODES, MAX_ALL_MACRO_BYTES, MAX_PDI_BYTES, TEXTURE_MASKS};
 
+/// The macros [`heaviest`] defines, sharing every macro byte the limit allows.
+pub const HEAVIEST_MACROS: usize = 16;
 pub const NUL: u8 = 0x00;
 pub const ESC: u8 = 0x1B;
 pub const SO: u8 = 0x0E;
@@ -52,11 +54,11 @@ pub fn heaviest(in_deepest: &[u8]) -> Vec<u8> {
     // are NUL, which a terminal passes over (section 6.1), so that calling them costs no
     // drawing work: drawn characters would spend the work allowance (TODO-6844), and every
     // byte after it would be refused.
-    let each = MAX_ALL_MACRO_BYTES / 16;
+    let each = MAX_ALL_MACRO_BYTES / HEAVIEST_MACROS;
     bytes.extend_from_slice(&[DEF_MACRO, 0x20, SS2, 0x20]);
     bytes.extend_from_slice(in_deepest);
     bytes.extend(std::iter::repeat_n(NUL, each - 2 - in_deepest.len()));
-    for number in 0x21..0x30u8 {
+    for number in (0x21..).take(HEAVIEST_MACROS - 1) {
         bytes.extend_from_slice(&[DEF_MACRO, number]);
         bytes.extend(std::iter::repeat_n(NUL, each));
     }

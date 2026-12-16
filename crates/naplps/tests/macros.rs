@@ -7,7 +7,7 @@
     reason = "a test: fixed inputs within range, and failure is a panic"
 )]
 
-use naplps::limits::MAX_ALL_MACRO_BYTES;
+use naplps::limits::{MAX_ALL_MACRO_BYTES, MAX_PICTURE_STREAM_BYTES};
 use naplps::{Canvas, Refusal, Terminal, UnitScreenView};
 
 const ESC: u8 = 0x1B;
@@ -71,8 +71,8 @@ fn a_macro_of_5000_bytes_is_defined_whole_and_runs() {
 
 #[test]
 fn the_byte_past_what_all_macros_may_hold_is_still_refused() {
-    // 60,000 bytes in one macro and 5,536 in another fill the macros exactly; one byte more in
-    // the second is refused whole.
+    // 60,000 bytes in one macro and the rest in another fill the macros exactly; one byte more
+    // in the second is refused whole.
     let first = define(0x21, &vec![NUL; 60_000]);
     let fits = define(0x22, &vec![NUL; MAX_ALL_MACRO_BYTES - 60_000]);
     let over = define(0x22, &vec![NUL; MAX_ALL_MACRO_BYTES - 60_000 + 1]);
@@ -85,10 +85,55 @@ fn the_byte_past_what_all_macros_may_hold_is_still_refused() {
     let _ = terminal.feed(&mut canvas, &[first.as_slice(), &over].concat());
     assert_eq!(&terminal.defined_macros()[1..3], [true, false]);
     // A refusal of a whole definition counts its bytes.
-    assert_eq!(terminal.diagnostics().count(Refusal::MacrosFull), 5537);
+    assert_eq!(
+        terminal.diagnostics().count(Refusal::MacrosFull),
+        u32::try_from(MAX_ALL_MACRO_BYTES - 60_000 + 1).unwrap()
+    );
     // One definition longer than all macros may hold keeps what they may hold.
     let mut terminal = Terminal::new(4);
     let _ = terminal.feed(&mut canvas, &define(0x23, &vec![NUL; MAX_ALL_MACRO_BYTES + 10]));
     assert!(terminal.defined_macros()[3]);
     assert_eq!(terminal.diagnostics().count(Refusal::MacroTooLong), 10);
+}
+
+#[test]
+fn a_chain_of_95_macros_each_calling_the_next_nests_whole() {
+    // DEC-8338, section 5.5 ("Up to 96 macros"): macros 2/0 to 7/14 each call the next, and the
+    // last draws a rectangle in colour 6. No chain of distinct macros is cut; at the 16 levels
+    // the depth once allowed, the rectangle was never reached.
+    let codes: Vec<u8> = (0x20..=0x7E).collect();
+    let mut stream = DESIGNATE_MACROS_AS_G2.to_vec();
+    for pair in codes.windows(2) {
+        stream.extend(define(pair[0], &[SS2, pair[1]]));
+    }
+    let mut last = vec![SO];
+    last.extend(select(6));
+    last.extend([POINT_SET, 0x40, 0x40, 0x40, RECT_FILLED, 0x48, 0x48, 0x40, SI]);
+    stream.extend(define(0x7E, &last));
+    stream.extend([SS2, 0x20]);
+    let mut terminal = Terminal::new(4);
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
+    let _ = terminal.feed(&mut canvas, &stream);
+    let _ = terminal.finish(&mut canvas);
+    assert_eq!(terminal.diagnostics().count(Refusal::MacroTooDeep), 0, "no call of the chain is cut");
+    assert!(count(&canvas, 6) > 0, "the rectangle at the chain's end is drawn");
+}
+
+#[test]
+fn a_carried_pictures_definitions_are_held_whole() {
+    // DEC-8338: no picture a NeoTeletext page carries (MAX_PICTURE_STREAM_BYTES) can define more
+    // than the macros may hold. Every one of the 96 macros at a 96th of a carried picture's
+    // length, less its own definition's framing, is defined; at the 65,536 bytes the macros
+    // once held together, the seventh was refused.
+    let each = MAX_PICTURE_STREAM_BYTES / 96 - 3;
+    let mut stream = Vec::new();
+    for code in 0x20..=0x7F {
+        stream.extend(define(code, &vec![NUL; each]));
+    }
+    assert!(stream.len() <= MAX_PICTURE_STREAM_BYTES);
+    let mut terminal = Terminal::new(4);
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
+    let _ = terminal.feed(&mut canvas, &stream);
+    assert_eq!(terminal.diagnostics().refused(), 0);
+    assert!(terminal.defined_macros().iter().all(|defined| *defined), "every macro is defined whole");
 }

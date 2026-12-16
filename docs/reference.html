@@ -1070,7 +1070,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <li>RESET byte 2 b5 deletes all macros.</li>
 </ul>
 <p>These are <strong>local</strong> macros: they replay bytes into the renderer and can do nothing a page could not do by sending those bytes itself. Their purpose is size: a symbol drawn many times costs its bytes once. <a href="#c1-controls">DEFT MACRO</a>, the transmit macro, is different and is not supported: see its entry.</p>
-<p><strong>Here:</strong> all bodies together may be 65,536 bytes, and one body as much of that as the others leave; nesting stops at 16 levels; and each byte a macro expands to is paid one work unit from the stream's allowance, so that expansion stops, with <code>Event::WorkLimitReached</code>, where the allowance does, however the stream is divided into calls (the cap of 4,000,000 bytes processed in each call was removed on 4 December 2026, DEC-7745).</p>
+<p><strong>Here:</strong> all bodies together may be 1,048,576 bytes, as many as the longest picture a NeoTeletext page carries, and one body as much of that as the others leave; nesting stops at 96 levels, so every chain of distinct macros nests whole and only a macro calling itself is cut (both raised on 16 December 2026, DEC-8338); and each byte a macro expands to is paid one work unit from the stream's allowance, so that expansion stops, with <code>Event::WorkLimitReached</code>, where the allowance does, however the stream is divided into calls (the cap of 4,000,000 bytes processed in each call was removed on 4 December 2026, DEC-7745).</p>
 <h2 id="drcs">DRCS</h2>
 <p><code>DEF DRCS</code>, a code byte <code>20</code>-<code>7F</code>, drawing, <code>END</code>. While the definition is open, every PDI and character draws into the character's bitmap instead of the display.</p>
 <ul>
@@ -1118,11 +1118,11 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>All macros, and so one macro</td>
-<td>65,536 bytes together; a definition is refused whole when the rest leave it no room (the 4,096-byte bound on one macro was removed on 4 December 2026, DEC-7745)</td>
+<td>1,048,576 bytes together (<code>MAX_ALL_MACRO_BYTES</code>, 65,536 until 16 December 2026, DEC-8338); a definition is refused whole when the rest leave it no room (the 4,096-byte bound on one macro was removed on 4 December 2026, DEC-7745)</td>
 </tr>
 <tr>
 <td>Macro nesting</td>
-<td>16</td>
+<td>96, the macros a stream can define (<code>MAX_MACRO_DEPTH</code>, 16 until 16 December 2026, DEC-8338)</td>
 </tr>
 <tr>
 <td>An object's label, a picture's title</td>
