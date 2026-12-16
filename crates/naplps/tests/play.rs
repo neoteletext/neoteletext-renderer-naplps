@@ -7,7 +7,7 @@
     reason = "a test: fixed inputs within range, and failure is a panic"
 )]
 
-use naplps::limits::{MAX_WAIT_HELD_BYTES, TENTH_TICKS};
+use naplps::limits::{MAX_PICTURE_STREAM_BYTES, MAX_WAIT_HELD_BYTES, TENTH_TICKS};
 use naplps::{Canvas, Event, Player, Terminal, UnitScreenView};
 
 const SO: u8 = 0x0E;
@@ -254,4 +254,23 @@ fn defining_blink_processes_is_paid_for_at_the_processes_running() {
     let _ = terminal.finish(&mut canvas);
     assert_eq!(terminal.palette().blinks().len(), 10);
     assert_eq!(terminal.work_spent() - before, 55);
+}
+
+#[test]
+fn a_wait_holds_a_whole_carried_picture_behind_it() {
+    // DEC-8338, ANIM-20: every WAIT of a carried picture plays whole. A WAIT, then the most a
+    // NeoTeletext picture carries (MAX_PICTURE_STREAM_BYTES), arriving in pieces as a stream
+    // does: the wait goes on to its end. At the 256 KiB once held, it ended at once.
+    let mut canvas = Canvas::new(WIDTH, HEIGHT, UnitScreenView::PP3).unwrap();
+    let mut terminal = Terminal::new(4);
+    let mut player = Player::new();
+    let _ = player.push(&mut terminal, &mut canvas, &two_scenes(63));
+    let waiting = player.waiting_ticks();
+    assert!(waiting > 0);
+    let piece = vec![0u8; 4096];
+    for _ in 0..MAX_PICTURE_STREAM_BYTES / piece.len() {
+        let _ = player.push(&mut terminal, &mut canvas, &piece);
+    }
+    assert_eq!(player.waiting_ticks(), waiting, "the wait goes on");
+    assert!(player.held_bytes() >= MAX_PICTURE_STREAM_BYTES);
 }

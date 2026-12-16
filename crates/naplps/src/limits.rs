@@ -240,9 +240,18 @@ pub const TENTH_TICKS: u32 = 6;
 /// and the pace end at once (ANIM-20; DEC-7031 item 3, which gives the pace no bound of its own).
 /// REQ-7743 item 2: memory held while a WAIT or a pace holds a stream back; past it the wait
 /// ends and nothing is refused. The figure of the other picture renderer's `MAX_REPLAY_HELD_BYTES`, which
-/// a receiver linking both asserts equal: 256 KiB, a quarter of the largest page `naplps-render`
-/// reads (`MAX_PAGE_BYTES`), not measured beyond that.
-pub const MAX_WAIT_HELD_BYTES: usize = 262_144;
+/// a receiver linking both asserts equal.
+///
+/// 8 MiB, eight times [`MAX_PICTURE_STREAM_BYTES`] (DEC-8338; it was 256 KiB, a quarter of the
+/// largest page `naplps-render` reads, never measured, so that a carried picture of more than
+/// 256 KiB ended its WAITs at once): every WAIT of every carried picture plays whole, and a
+/// stream that goes on (a script's, or a channel's) may hold eight pictures' bytes behind one.
+/// Measured on 16 December 2026 on foundintelquiet4060: four sub-pages (the browser's
+/// `MAX_NAPLPS_PAGES`) each holding 8,384,515 bytes behind a WAIT, fed in pieces of 4 KiB as a
+/// stream arrives, grew the process's resident memory by 34,800 KiB, about 8.5 MiB each: a tab's
+/// worst is about 34 MiB, for machines the owner rules have gigabytes of memory. A held byte
+/// spends no processor until it is drawn, and its drawing is paid from the work allowance.
+pub const MAX_WAIT_HELD_BYTES: usize = 8 * MAX_PICTURE_STREAM_BYTES;
 /// The longest NAPLPS stream a NeoTeletext picture carries, which [`crate::widen`] holds its
 /// result to: 1 MiB, the engine's `MAX_PICTURE_STREAM_BYTES` (neoteletext-renderer-teletext,
 /// `neoteletext-formats/src/picture_text.rs`), which the browser's fetcher repeats; a converted
