@@ -187,8 +187,9 @@ pub struct Animation {
     pub layer: Option<u8>,
     /// The order within the layer.
     pub order: Option<i8>,
-    /// The frame, 0 to 15; one beyond the object's frames shows its last.
-    pub frame: Option<u8>,
+    /// The frame, 0 to [`MAX_FRAME_NUMBER`](crate::limits::MAX_FRAME_NUMBER); one beyond the
+    /// object's frames shows its last.
+    pub frame: Option<u16>,
     /// The forced look; [`Look::Normal`] leaves the look to the pointer.
     pub look: Look,
 }
@@ -527,7 +528,7 @@ impl Terminal {
     /// Sets the whole animation state of object `number` (ANIM-6). Returns false, changing
     /// nothing, when there is no such object or the state names a layer above 3.
     pub fn set_animation(&mut self, number: u16, animation: Animation) -> bool {
-        // Every frame number the state's byte holds is one (MAX_FRAME_NUMBER); a frame past an
+        // Every frame number the state's two bytes hold is one (MAX_FRAME_NUMBER); a frame past an
         // object's last shows its last (ANIM-14).
         if animation.layer.is_some_and(|layer| layer >= LAYERS) {
             return false;

@@ -11,8 +11,8 @@
 
 use naplps::limits::{
     CELL_HEIGHT, CELL_WIDTH, MAX_OBJECT_CACHE_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, MOST_HELD_OBJECTS,
-    OBJECT_CACHE_PIXELS, OBJECTS_RECORD_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT,
-    RECEIVER_CANVAS_WIDTH, TEXT_COLUMNS, TEXT_ROWS, object_state_bytes,
+    OBJECT_CACHE_PIXELS, OBJECTS_RECORD_MOST_FRAMES, OBJECTS_RECORD_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH,
+    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TEXT_COLUMNS, TEXT_ROWS, object_state_bytes,
 };
 use naplps::{
     Animation, Canvas, Error, Look, Object, ObjectKind, Rect, Terminal, UnitScreenView, dot_scale, raster_dot,
@@ -449,8 +449,8 @@ fn most_that_fit(objects: &[Object]) -> usize {
 
 #[test]
 fn an_object_of_seventeen_frames_shows_its_seventeenth() {
-    // DEC-7745: the frames are as many as the one-byte frame number names, 256, not 16; the
-    // animation state's frame 16 is taken.
+    // DEC-7745, DEC-8346 item 5: the frames are as many as the two-byte frame number names,
+    // 65,536, not 16; the animation state's frame 16 is taken.
     let mut object = macro_object(1, 0x20, 0, 0);
     object.frames = (0x20..0x31).collect();
     assert_eq!(object.frames.len(), 17);
@@ -458,10 +458,11 @@ fn an_object_of_seventeen_frames_shows_its_seventeenth() {
     assert_eq!(terminal.set_objects(&[object.clone()]), Ok(()));
     assert!(terminal.set_animation(1, Animation { frame: Some(16), ..Animation::default() }));
     assert_eq!(terminal.animation(1).and_then(|state| state.frame), Some(16));
-    // The longest list a frame number can name, and one more refused.
-    object.frames = vec![0x20; MAX_OBJECT_FRAMES];
+    // The longest list one record carries is taken; a list longer than a frame number can name
+    // is refused as an object, whatever the memory.
+    object.frames = vec![0x20; OBJECTS_RECORD_MOST_FRAMES];
     assert_eq!(terminal.set_objects(&[object.clone()]), Ok(()));
-    object.frames.push(0x20);
+    object.frames = vec![0x20; MAX_OBJECT_FRAMES + 1];
     assert_eq!(terminal.set_objects(&[object]), Err(Error::Object(0)));
 }
 
@@ -547,31 +548,34 @@ fn replacing_the_objects_forgets_their_animation_state() {
 /// Stated here from the engine's format, not from the renderer's figures, so that the test
 /// checks the renderer against the record.
 const RECORD_BODY_BYTES: usize = 8_184;
-/// The record's bytes before its first object: page, sub-code and generation, two bytes each,
-/// then the count and the flags (ANIM-11's table).
-const RECORD_HEADER_BYTES: usize = 8;
-/// An object's bytes in the record before its frames and label (ANIM-11's table: bytes 0 to 23).
-const RECORD_OBJECT_BYTES: usize = 24;
-/// The most objects a record gives: its one-byte count.
-const RECORD_MOST_OBJECTS: u16 = 255;
-/// The most bytes of a label the record gives: its one-byte length.
-const RECORD_MOST_LABEL_BYTES: usize = 255;
+/// The record's bytes before its first object: page, sub-code, generation and count, two bytes
+/// each, then the flags (ANIM-11's table, DEC-8346 item 4).
+const RECORD_HEADER_BYTES: usize = 9;
+/// An object's bytes in the record before its frames and label (ANIM-11's table: bytes 0 to 24).
+const RECORD_OBJECT_BYTES: usize = 25;
+/// The objects of the record that holds the most (DEC-8346 item 4): each object costs the
+/// renderer more than the 25 bytes it takes in the record, and each frame list or label more
+/// than its byte, so the most is held by as many objects as leave room for a one-byte
+/// allocation in every byte left: 303 objects take 7,575 bytes, and the 600 left are 297
+/// objects' one-frame list and one-byte label and 6 objects' one frame. One object more leaves
+/// 575 bytes for 304 objects, 25 allocations fewer, each costing more than an object.
+const RECORD_MOST_HELD_OBJECTS: u16 = 303;
+/// Of them, those with a one-byte label as well as their frame.
+const RECORD_LABELLED_OBJECTS: u16 = 297;
 
-/// The objects of the `NAPLPS_OBJECTS` record whose objects hold the most: as many as its count
-/// byte gives, each a macro object of one frame with a label, so that each frame and each label
-/// is an allocation of its own, and every byte the body has left in their labels.
+/// The objects of the `NAPLPS_OBJECTS` record whose objects hold the most, the unlabelled ones
+/// first: every frame list and every label an allocation of its own, and every byte of the
+/// body carried.
 fn largest_record() -> Vec<Object> {
-    let mut objects: Vec<Object> = (1..=RECORD_MOST_OBJECTS)
-        .map(|number| Object { label: "l".into(), ..macro_object(number, 0x20, 0, 0) })
+    let unlabelled = RECORD_MOST_HELD_OBJECTS - RECORD_LABELLED_OBJECTS;
+    let objects: Vec<Object> = (1..=RECORD_MOST_HELD_OBJECTS)
+        .map(|number| Object {
+            label: if number > unlabelled { "l".into() } else { String::new() },
+            ..macro_object(number, 0x20, 0, 0)
+        })
         .collect();
     let used: usize = objects.iter().map(|object| RECORD_OBJECT_BYTES + object.frames.len() + object.label.len()).sum();
-    let mut left = RECORD_BODY_BYTES - RECORD_HEADER_BYTES - used;
-    for object in &mut objects {
-        let more = left.min(RECORD_MOST_LABEL_BYTES - object.label.len());
-        object.label.push_str(&"l".repeat(more));
-        left -= more;
-    }
-    assert_eq!(left, 0, "every byte of the body is carried");
+    assert_eq!(RECORD_BODY_BYTES - RECORD_HEADER_BYTES, used, "every byte of the body is carried");
     objects
 }
 
@@ -583,11 +587,11 @@ fn the_object_bytes_admit_the_largest_record() {
     assert_eq!(object_state_bytes(largest.iter()), OBJECTS_RECORD_STATE_BYTES);
     let mut terminal = Terminal::new(4);
     assert_eq!(terminal.set_objects(&largest), Ok(()));
-    for number in 1..=RECORD_MOST_OBJECTS {
+    for number in 1..=RECORD_MOST_HELD_OBJECTS {
         assert!(terminal.set_animation(number, Animation { position: Some((1, 1)), ..Animation::default() }));
         assert!(terminal.set_pointer_look(number, Look::Hover));
     }
-    assert_eq!(terminal.objects().len(), usize::from(RECORD_MOST_OBJECTS));
+    assert_eq!(terminal.objects().len(), usize::from(RECORD_MOST_HELD_OBJECTS));
 }
 
 #[test]
@@ -608,7 +612,7 @@ fn a_scripts_page_holds_many_thousands_of_objects_and_refuses_one_byte_more() {
     // Sprites of one frame, 13 times the largest record's objects, are taken.
     let sprites: Vec<Object> = (1..=most).map(|number| macro_object(number, 0x20, 0, 0)).collect();
     let fitting = most_that_fit(&sprites);
-    assert!(fitting > 13 * usize::from(RECORD_MOST_OBJECTS), "{fitting}");
+    assert!(fitting > 13 * usize::from(RECORD_MOST_HELD_OBJECTS), "{fitting}");
     assert_eq!(Terminal::new(4).set_objects(&sprites[..fitting]), Ok(()));
     // One more byte of label on the last region: one more byte of state, refused, and a
     // refused object changes nothing.
@@ -766,7 +770,7 @@ fn the_frame_in_force_is_drawn_and_a_frame_beyond_the_last_shows_the_last() {
     page.terminal.set_objects(&[object]).unwrap();
     page.compose();
     assert!(count(&page.presented, 3) > 0, "frame 0 without animation state");
-    for (frame, entry) in [(1u8, 4u8), (2, 5), (3, 6), (15, 6), (0, 3)] {
+    for (frame, entry) in [(1u16, 4u8), (2, 5), (3, 6), (15, 6), (0, 3)] {
         assert!(page.terminal.set_animation(1, Animation { frame: Some(frame), ..Animation::default() }));
         page.compose();
         let lit: Vec<u8> = (3..=6).filter(|&entry| count(&page.presented, entry) > 0).collect();
@@ -1109,7 +1113,7 @@ fn composing_by_damage_equals_composing_whole_for_random_changes() {
                         position: (next(2) == 0).then(|| (next(540) as i16 - 40, next(560) as i16 - 30)),
                         layer: (next(3) == 0).then(|| next(4) as u8),
                         order: (next(3) == 0).then(|| next(5) as i8 - 2),
-                        frame: (next(2) == 0).then(|| next(6) as u8),
+                        frame: (next(2) == 0).then(|| next(6) as u16),
                         look: Look::from_code(next(4) as u8).unwrap(),
                     };
                     assert!(page.terminal.set_animation(number, animation));
@@ -1583,4 +1587,23 @@ fn a_row_of_objects_never_paints_the_first_line_of_the_row_below() {
         );
         assert_eq!(count(&page.background, 3), 0, "the stream draws no entry 3");
     }
+}
+
+#[test]
+fn an_object_of_three_hundred_frames_shows_its_three_hundredth() {
+    // DEC-8346 item 5 (REQ-6531): an object holds more than 256 frames, and the animation
+    // state's two-byte frame number shows past the 256th: frame 299, macro 2/11, is drawn, where
+    // frame 0, macro 2/0, which the stream never defines, draws nothing.
+    let mut stream = define(0x2B, &rectangle(3, 0, 0, 255, 199));
+    stream.extend(define(0x2C, &rectangle(6, 0, 0, 255, 199)));
+    let mut page = Page::new(&stream);
+    let mut object = macro_object(1, 0x20, 100, 50);
+    object.frames = (0..300_u16).map(|frame| 0x20 + (frame % 96) as u8).collect();
+    page.terminal.set_objects(&[object]).unwrap();
+    page.compose();
+    assert_eq!((count(&page.presented, 3), count(&page.presented, 6)), (0, 0), "frame 0 draws nothing");
+    assert!(page.terminal.set_animation(1, Animation { frame: Some(299), ..Animation::default() }));
+    page.compose();
+    assert!(count(&page.presented, 3) > 0, "frame 299 draws macro 2/11");
+    assert_eq!(count(&page.presented, 6), 0, "and not frame 300's macro 2/12");
 }

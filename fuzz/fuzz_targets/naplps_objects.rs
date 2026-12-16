@@ -115,7 +115,7 @@ fn animation(input: &mut Input<'_>) -> Animation {
         position: (flags & 4 != 0).then(|| (input.word(), input.word())),
         layer: (flags & 8 != 0).then(|| input.byte() % 5),
         order: (flags & 16 != 0).then(|| i8::from_be_bytes([input.byte()])),
-        frame: (flags & 32 != 0).then(|| input.byte() % 17),
+        frame: (flags & 32 != 0).then(|| u16::from(input.byte() % 17)),
         look: Look::from_code(flags >> 6).unwrap_or_default(),
     }
 }
