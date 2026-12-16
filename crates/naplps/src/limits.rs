@@ -199,6 +199,20 @@ pub const DAMAGE_AREAS: usize = 16;
 /// 9.9 nanoseconds, a unit of drawing 23 (text) to 36 (whole-screen fills), so a byte costs
 /// less than one unit and is charged one.
 pub const MACRO_BYTE_WORK: u64 = 1;
+/// Work units each object a composing draws by its macro costs besides its drawing, paid from
+/// [`MAX_COMPOSE_WORK`] before the macro runs (DEC-8338): what running a macro in a fresh
+/// presentation state and keeping what it drew cost however little it draws, so that a
+/// composing of many small objects stops at the same time as one of a few heavy ones. Measured
+/// on 16 December 2026 on foundintelquiet4060 (`x86_64`, release build): 4,096 sprites of 16 by
+/// 16 dots, all moving, so that each was drawn by its macro, took 2,486 nanoseconds each for 73
+/// units of drawing, where a unit of whole-screen fills, the costliest drawing
+/// [`MAX_COMPOSE_WORK`] is measured by, took 7.48 nanoseconds; the 1,940 nanoseconds beyond the
+/// drawing are 259 such units. Before it, 65,535 such sprites composed in 168 milliseconds for
+/// 4,784,055 units, under the bound, where the bound's own fills stop at 62. A region's cover is
+/// a plain fill (224 nanoseconds for 255 units) and an object copied from the object cache costs
+/// a unit a pixel: neither pays more than its pixels.
+/// REQ-7743 item 2: processor time, measured as work (above).
+pub const MACRO_OBJECT_WORK: u64 = 260;
 /// The blink processes a colour map of `bits` address bits can run at once: one for each
 /// (blink-from, blink-to) pair of its entries, since defining a process on a pair ends any
 /// earlier one on the same pair (ANSI X3.110-1983 section 5.3.2.7.4; REQ-7743 item 4). 256 for
@@ -427,15 +441,47 @@ const fn min(first: usize, second: usize) -> usize {
 /// or an object that would take them past it is refused whole ([`crate::Error::ObjectsTooLarge`]).
 /// A validator has none.
 ///
-/// REQ-7743 item 2: memory, measured as itself, on hostile input. It is what the largest
-/// `NAPLPS_OBJECTS` record can make the renderer hold, derived from the record's figures above
-/// (`largest_objects_record_bytes`), so that every record the format allows is taken and nothing
-/// larger is (DEC-8009, which removed the count of 64 objects). On a 64-bit target that record is
-/// 255 macro objects, each of one frame and a label, with the body's 1,546 bytes left in labels:
-/// 65,360 bytes. 300 objects of one frame and no label fit (65,164 bytes), or 354 regions of
-/// neither. It replaced 21,088 bytes, what 64 objects of 16 frames and 64-byte labels held
-/// (DEC-7745), which held about 96 objects of one frame.
-pub const MAX_OBJECT_STATE_BYTES: usize = largest_objects_record_bytes();
+/// REQ-7743 item 2: memory, measured as itself, on hostile input, sized by the time the objects
+/// cost beyond their drawing. It is what [`MOST_HELD_OBJECTS`] objects of the fewest bytes
+/// (regions of no frame and no label) hold: 3,014,720 bytes on a 64-bit target, which holds
+/// 13,892 objects of one frame and no label, 9,631 with a 64-byte label as well, or
+/// 5,981 with a label of [`MAX_LABEL_BYTES`]. Every `NAPLPS_OBJECTS` record the format allows
+/// fits ([`OBJECTS_RECORD_STATE_BYTES`], asserted below); a channel's page is held to the record's
+/// 255 objects by the record itself, and a script's page, whose objects do not come in that
+/// record, to this.
+///
+/// DEC-8338: it was [`OBJECTS_RECORD_STATE_BYTES`], 65,360 bytes, which held about 300 objects
+/// on every page, scripts' included. Memory does not set it (a few MiB a terminal on machines the
+/// owner rules have gigabytes); time does. Composing pays for drawing from [`MAX_COMPOSE_WORK`],
+/// and each macro object it draws by its macro pays [`MACRO_OBJECT_WORK`] besides, so a
+/// composing of many moving objects stops where one of a few heavy ones does; but every
+/// composing also puts every object in drawing order and tests it against the damage, a
+/// pointer's hit test and a set of objects go through every one, and none of that is paid from
+/// any allowance. Measured on 16 December 2026 on foundintelquiet4060 (`x86_64`, release build),
+/// with sprites of 16 by 16 dots spread over the raster, composing after one of them moved
+/// took 0.22, 0.47, 0.91, 1.9 and 4.6 milliseconds among 4,096, 8,192, 16,384, 32,768 and 65,535
+/// objects, a hit test 0.06, 0.12, 0.24, 0.51 and 1.4, and a set of objects 0.5, 1.0, 2.1, 4.7 and
+/// 9.6. At 16,384 a page of still objects with one moving costs under a millisecond a composing
+/// on that machine, about 5 % of a processor at 60 composings a second (the low-end reference
+/// machine, oldvga, was unreachable that day; it fills about 4.8 times slower, 36 nanoseconds
+/// a unit of whole-screen fills against 7.5, so about a quarter there). Twice as many would
+/// double it for objects no page has asked for: Reef Minute, the heaviest page of objects, has 79.
+pub const MAX_OBJECT_STATE_BYTES: usize = objects_held_bytes(MOST_HELD_OBJECTS, 0);
+
+/// The most objects [`MAX_OBJECT_STATE_BYTES`] holds: those of fewest bytes, regions of no frame
+/// and no label; objects that hold frames and labels are fewer. What the bound is sized by (its
+/// measurement is there), and the most things of a NAPLPS page whose animation cycle can end at
+/// once, which a receiver reporting those ends must have room for.
+/// REQ-7743 item 2: derived with [`MAX_OBJECT_STATE_BYTES`], asserted below.
+pub const MOST_HELD_OBJECTS: usize = 16_384;
+
+/// The most memory the largest `NAPLPS_OBJECTS` record can make a terminal hold
+/// (`largest_objects_record_bytes`): on a 64-bit target 255 macro objects, each of one frame and
+/// a label, with the body's 1,546 bytes left in labels, 65,360 bytes. It was the bound on every
+/// page's objects until DEC-8338 ([`MAX_OBJECT_STATE_BYTES`]); before it (DEC-8009) 21,088
+/// bytes, what 64 objects of 16 frames and 64-byte labels held (DEC-7745).
+/// REQ-7743 item 4: the record's format, which every bound on objects must admit.
+pub const OBJECTS_RECORD_STATE_BYTES: usize = largest_objects_record_bytes();
 
 /// The memory `objects` hold as a terminal holds them, at most ([`objects_held_bytes`]): the
 /// lists grown by doubling, each object's frames and label at their length, and an animation
@@ -498,8 +544,10 @@ pub const MAX_OBJECT_CACHE_BYTES: usize = crate::terminal::object_cache::entry_b
 /// [`crate::Terminal::held_bytes`] counts as given, and the canvas, which is the caller's: its
 /// own structure, [`MAX_DEFINITION_BYTES`], [`MAX_MACRO_CALL_BYTES`], [`MAX_OBJECT_STATE_BYTES`],
 /// [`MAX_READING_STATE_BYTES`], [`MAX_COMPOSED_COLOURS_BYTES`] and [`MAX_OBJECT_CACHE_BYTES`]:
-/// 4,818,204 bytes on a 64-bit target, of which the cache is 648,767. A server counts each reader
-/// at [`crate::Validator::held_bytes`], or at this figure without asking (TODO-6854).
+/// 10,719,244 bytes on a 64-bit target (4,818,204 before DEC-8338 raised the macros and the
+/// objects), of which the cache is 648,767, the definitions 4,812,288 and the objects 3,014,720.
+/// A server counts each reader at [`crate::Validator::held_bytes`], or at this figure without
+/// asking (TODO-6854).
 /// REQ-7743 item 2: the memory bound itself, derived above.
 pub const MAX_HELD_BYTES: usize = size_of::<crate::Validator>()
     .saturating_add(MAX_DEFINITION_BYTES)
@@ -520,7 +568,7 @@ const _: () = assert!(
         <= OBJECTS_RECORD_MAX_BODY_BYTES
 );
 const _: () = assert!(
-    MAX_OBJECT_STATE_BYTES
+    OBJECTS_RECORD_STATE_BYTES
         == objects_held_bytes(
             OBJECTS_RECORD_MOST_OBJECTS,
             OBJECTS_RECORD_MAX_BODY_BYTES
@@ -531,3 +579,13 @@ const _: () = assert!(
 );
 const _: () = assert!(MAX_LABEL_BYTES == u8::MAX as usize && OBJECTS_RECORD_MOST_FRAMES < MAX_OBJECT_FRAMES);
 const _: () = assert!(OBJECT_CACHE_PIXELS as u64 == RECEIVER_CANVAS_PIXELS);
+// Every record the format allows is taken; the bound holds exactly MOST_HELD_OBJECTS of the
+// objects of fewest bytes, and their places fit an object's slot (`Slot::index`, a u16).
+const _: () = assert!(OBJECTS_RECORD_STATE_BYTES <= MAX_OBJECT_STATE_BYTES);
+const _: () = assert!(objects_held_bytes(MOST_HELD_OBJECTS + 1, 0) > MAX_OBJECT_STATE_BYTES);
+const _: () = assert!(MOST_HELD_OBJECTS <= u16::MAX as usize);
+// A carried picture's definitions and its bytes behind a WAIT are held whole (DEC-8338).
+const _: () = assert!(MAX_PICTURE_STREAM_BYTES <= MAX_ALL_MACRO_BYTES);
+const _: () = assert!(MAX_PICTURE_STREAM_BYTES <= MAX_WAIT_HELD_BYTES);
+// Every chain of distinct macros nests whole (section 5.5's 96 macros).
+const _: () = assert!(MAX_MACRO_DEPTH >= DEFINABLE_CODES);

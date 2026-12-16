@@ -10,9 +10,9 @@
 )]
 
 use naplps::limits::{
-    CELL_HEIGHT, CELL_WIDTH, MAX_OBJECT_CACHE_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, OBJECT_CACHE_PIXELS,
-    RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TEXT_COLUMNS, TEXT_ROWS,
-    object_state_bytes,
+    CELL_HEIGHT, CELL_WIDTH, MAX_OBJECT_CACHE_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, MOST_HELD_OBJECTS,
+    OBJECT_CACHE_PIXELS, OBJECTS_RECORD_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT,
+    RECEIVER_CANVAS_WIDTH, TEXT_COLUMNS, TEXT_ROWS, object_state_bytes,
 };
 use naplps::{
     Animation, Canvas, Error, Look, Object, ObjectKind, Rect, Terminal, UnitScreenView, dot_scale, raster_dot,
@@ -432,10 +432,19 @@ fn an_object_whose_macro_runs_20000_bytes_is_drawn_whole() {
 
 /// The most objects of [`macro_object`]'s size that [`MAX_OBJECT_STATE_BYTES`] holds.
 fn most_objects_that_fit() -> usize {
-    let objects: Vec<Object> = (1..=1000).map(|number| macro_object(number, 0x20, 0, 0)).collect();
-    (1..=objects.len())
-        .take_while(|count| object_state_bytes(objects[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
-        .count()
+    let objects: Vec<Object> =
+        (1..=u16::try_from(MOST_HELD_OBJECTS).unwrap()).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    most_that_fit(&objects)
+}
+
+/// How many of the first of `objects` [`MAX_OBJECT_STATE_BYTES`] holds, found by halving, since
+/// what a prefix holds grows with it; `objects` must be more than fit.
+fn most_that_fit(objects: &[Object]) -> usize {
+    let counts: Vec<usize> = (0..=objects.len()).collect();
+    let fitting =
+        counts.partition_point(|count| object_state_bytes(objects[..*count].iter()) <= MAX_OBJECT_STATE_BYTES) - 1;
+    assert!(fitting < objects.len(), "more objects than fit are given");
+    fitting
 }
 
 #[test]
@@ -567,11 +576,11 @@ fn largest_record() -> Vec<Object> {
 }
 
 #[test]
-fn the_object_bytes_admit_the_largest_record_and_refuse_one_byte_more() {
-    // DEC-8009, REQ-6531: MAX_OBJECT_STATE_BYTES is what the largest NAPLPS_OBJECTS record
-    // makes the renderer hold, states and looks included, and not a byte more.
+fn the_object_bytes_admit_the_largest_record() {
+    // DEC-8009, REQ-6531: OBJECTS_RECORD_STATE_BYTES is what the largest NAPLPS_OBJECTS record
+    // makes the renderer hold, states and looks included, and MAX_OBJECT_STATE_BYTES admits it.
     let largest = largest_record();
-    assert_eq!(object_state_bytes(largest.iter()), MAX_OBJECT_STATE_BYTES);
+    assert_eq!(object_state_bytes(largest.iter()), OBJECTS_RECORD_STATE_BYTES);
     let mut terminal = Terminal::new(4);
     assert_eq!(terminal.set_objects(&largest), Ok(()));
     for number in 1..=RECORD_MOST_OBJECTS {
@@ -579,15 +588,41 @@ fn the_object_bytes_admit_the_largest_record_and_refuse_one_byte_more() {
         assert!(terminal.set_pointer_look(number, Look::Hover));
     }
     assert_eq!(terminal.objects().len(), usize::from(RECORD_MOST_OBJECTS));
-    // One more byte of label on the last object: one more byte of state.
-    let mut longer = largest.last().unwrap().clone();
+}
+
+#[test]
+fn a_scripts_page_holds_many_thousands_of_objects_and_refuses_one_byte_more() {
+    // DEC-8338: a page's objects are bounded by the bytes they hold, sized by what thousands of
+    // objects cost a composing, not by the 255 a NAPLPS_OBJECTS record carries. The bound holds
+    // MOST_HELD_OBJECTS regions of no frame and no label, each with a state and a look.
+    let most = u16::try_from(MOST_HELD_OBJECTS).unwrap();
+    let regions = bare_regions(most);
+    assert_eq!(object_state_bytes(regions.iter()), MAX_OBJECT_STATE_BYTES);
+    let mut terminal = Terminal::new(4);
+    assert_eq!(terminal.set_objects(&regions), Ok(()));
+    for number in [1, most / 2, most] {
+        assert!(terminal.set_animation(number, Animation { position: Some((1, 1)), ..Animation::default() }));
+        assert!(terminal.set_pointer_look(number, Look::Hover));
+    }
+    assert_eq!(terminal.objects().len(), MOST_HELD_OBJECTS);
+    // Sprites of one frame, 13 times the largest record's objects, are taken.
+    let sprites: Vec<Object> = (1..=most).map(|number| macro_object(number, 0x20, 0, 0)).collect();
+    let fitting = most_that_fit(&sprites);
+    assert!(fitting > 13 * usize::from(RECORD_MOST_OBJECTS), "{fitting}");
+    assert_eq!(Terminal::new(4).set_objects(&sprites[..fitting]), Ok(()));
+    // One more byte of label on the last region: one more byte of state, refused, and a
+    // refused object changes nothing.
+    let mut longer = regions.last().unwrap().clone();
     longer.label.push('l');
-    let mut more = largest.clone();
+    let mut more = regions.clone();
     *more.last_mut().unwrap() = longer.clone();
-    assert_eq!(object_state_bytes(more.iter()), MAX_OBJECT_STATE_BYTES + 1);
+    assert!(object_state_bytes(more.iter()) > MAX_OBJECT_STATE_BYTES);
     assert_eq!(Terminal::new(4).set_objects(&more), Err(Error::ObjectsTooLarge));
     assert_eq!(terminal.replace_object(longer), Err(Error::ObjectsTooLarge));
-    assert_eq!(terminal.objects(), &largest[..], "a refused object changes nothing");
+    assert_eq!(terminal.objects(), &regions[..], "a refused object changes nothing");
+    let mut one_more = regions;
+    one_more.push(region(most + 1, 0, 0, 16, 16, 1));
+    assert_eq!(Terminal::new(4).set_objects(&one_more), Err(Error::ObjectsTooLarge));
 }
 
 /// Regions of no frame and no label, numbered 1 to `count`: the objects of fewest bytes.
@@ -627,23 +662,23 @@ const LOOKUP_OPERATIONS: usize = 4_096;
 /// Runs of [`time_lookups`], of which the quickest is taken, so that another process taking the
 /// processor does not decide the comparison.
 const LOOKUP_RUNS: usize = 7;
-/// The step between the object numbers [`time_lookups`] takes: a prime above every count.
+/// The step between the object numbers [`time_lookups`] takes: a prime that divides neither count.
 const LOOKUP_STRIDE: usize = 7_919;
 /// The fewest objects [`time_lookups`] is timed on.
 const FEW_OBJECTS: u16 = 16;
 /// How much longer an operation may take among the most objects than among
 /// [`FEW_OBJECTS`]: a lookup by number may grow no faster than a binary search's halvings,
-/// 4 among 16 and under 9 among 512, and the rest of an operation does not grow at all.
-const MOST_LOOKUP_GROWTH: u32 = 2;
+/// 4 among 16 and 14 among the 16,384 the objects' bytes hold since DEC-8338, 3.5 times, and the
+/// rest of an operation does not grow at all; a walk through every object would grow about a
+/// thousand times. It was 2 while the bytes held about 350 (under 9 halvings); measured on 16
+/// December 2026 on foundintelquiet4060, a debug build: 2.7 times among 16,384.
+const MOST_LOOKUP_GROWTH: u32 = 4;
 
 #[test]
 fn an_operation_on_an_object_costs_the_same_however_many_objects_there_are() {
     // DEC-8009: the renderer finds an object, its animation state and its pointer look by its
     // number without going through the others.
-    let regions = bare_regions(u16::MAX);
-    let most = (1..=regions.len())
-        .take_while(|count| object_state_bytes(regions[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
-        .count() as u16;
+    let most = u16::try_from(MOST_HELD_OBJECTS).unwrap();
     let few = time_lookups(FEW_OBJECTS);
     let many = time_lookups(most);
     println!("{LOOKUP_OPERATIONS} operations: {few:?} among {FEW_OBJECTS} objects, {many:?} among {most}");

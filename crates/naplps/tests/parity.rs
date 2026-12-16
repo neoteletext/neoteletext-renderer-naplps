@@ -11,7 +11,7 @@
 )]
 
 use naplps::limits::{
-    MAX_LABEL_BYTES, MAX_OBJECT_STATE_BYTES, MAX_TITLE_BYTES, RASTER_HEIGHT, RECEIVER_CANVAS_HEIGHT,
+    MAX_LABEL_BYTES, MAX_OBJECT_STATE_BYTES, MAX_TITLE_BYTES, MOST_HELD_OBJECTS, RASTER_HEIGHT, RECEIVER_CANVAS_HEIGHT,
     RECEIVER_CANVAS_WIDTH, object_state_bytes,
 };
 use naplps::{Animation, Canvas, Error, Object, ObjectKind, Terminal, UnitScreenView};
@@ -219,10 +219,11 @@ fn replacing_an_absent_object_adds_it_within_the_bytes_objects_may_hold() {
     // DEC-7745: an added object is refused when the objects would hold more than
     // MAX_OBJECT_STATE_BYTES, not past a count.
     let (mut terminal, ..) = page();
-    let many: Vec<Object> = (1..=1000).map(|number| macro_object(number, 0x20, 0, 0, "")).collect();
-    let fitting = (1..=many.len())
-        .take_while(|count| object_state_bytes(many[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
-        .count();
+    let many: Vec<Object> =
+        (1..=u16::try_from(MOST_HELD_OBJECTS).unwrap()).map(|number| macro_object(number, 0x20, 0, 0, "")).collect();
+    let counts: Vec<usize> = (0..=many.len()).collect();
+    let fitting =
+        counts.partition_point(|count| object_state_bytes(many[..*count].iter()) <= MAX_OBJECT_STATE_BYTES) - 1;
     assert!(fitting > 64, "{fitting}");
     terminal.set_objects(&many[..fitting - 1]).unwrap();
     assert_eq!(terminal.replace_object(many[fitting - 1].clone()), Ok(()));

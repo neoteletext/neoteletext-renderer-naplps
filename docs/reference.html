@@ -1154,7 +1154,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>Objects of a sub-page, and objects holding animation state</td>
-<td>As many as 21,088 bytes hold, the objects with their frames, labels, states and looks (<code>MAX_OBJECT_STATE_BYTES</code>): 96 small objects; past it the set is refused whole with <code>Error::ObjectsTooLarge</code> (the count of 64 was removed on 4 December 2026, DEC-7745)</td>
+<td>As many as 3,014,720 bytes hold, the objects with their frames, labels, states and looks (<code>MAX_OBJECT_STATE_BYTES</code>): 16,384 regions of no frame and no label (<code>MOST_HELD_OBJECTS</code>), 13,892 objects of one frame; past it the set is refused whole with <code>Error::ObjectsTooLarge</code>. Every <code>NAPLPS_OBJECTS</code> record fits. It was 21,088 bytes until DEC-8009, then the largest record's 65,360 until 16 December 2026 (DEC-8338); the count of 64 was removed on 4 December 2026 (DEC-7745)</td>
 </tr>
 <tr>
 <td>Frames of one object</td>
@@ -1166,7 +1166,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 </tr>
 <tr>
 <td>Bytes processed in drawing one object, with expansion</td>
-<td>One work unit each, from the compose work of 3,532,800 units; the drawing stops where that does (the 16,384-byte cap was removed on 4 December 2026)</td>
+<td>One work unit each, from the compose work of 8,294,400 units (<code>MAX_COMPOSE_WORK</code>), and 260 units for running the object's macro at all (<code>MACRO_OBJECT_WORK</code>, 16 December 2026, DEC-8338); the drawing stops where that does (the 16,384-byte cap was removed on 4 December 2026)</td>
 </tr>
 <tr>
 <td>Repainting for animation</td>

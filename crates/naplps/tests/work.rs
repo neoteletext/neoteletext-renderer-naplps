@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use naplps::limits::{
-    MAX_COMPOSE_WORK, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_PIXELS,
+    MACRO_OBJECT_WORK, MAX_COMPOSE_WORK, RASTER_HEIGHT, RASTER_WIDTH, RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_PIXELS,
     RECEIVER_CANVAS_WIDTH, WORK_CAP, WORK_PER_BYTE,
 };
 use naplps::{
@@ -250,7 +250,7 @@ fn composing_objects_that_fill_the_screen_is_bounded() {
     let mut terminal = Terminal::new(PALETTE_BITS);
     terminal.feed(&mut canvas, &stream);
     terminal.finish(&mut canvas);
-    let all: Vec<Object> = (1..=1000)
+    let all: Vec<Object> = (1..=u16::try_from(naplps::limits::MOST_HELD_OBJECTS).unwrap())
         .map(|number| Object {
             number,
             kind: ObjectKind::Macro,
@@ -273,11 +273,7 @@ fn composing_objects_that_fill_the_screen_is_bounded() {
         })
         .collect();
     // As many as the bytes objects may hold allow (DEC-7745): more than the 64 a count allowed.
-    let fitting = (1..=all.len())
-        .take_while(|count| {
-            naplps::limits::object_state_bytes(all[..*count].iter()) <= naplps::limits::MAX_OBJECT_STATE_BYTES
-        })
-        .count();
+    let fitting = most_that_fit(&all);
     assert!(fitting > 64, "{fitting}");
     let objects = &all[..fitting];
     terminal.set_objects(objects).unwrap();
@@ -321,17 +317,13 @@ fn objects_changing_at_every_composing_defeat_the_cache_within_the_bounds() {
         (column * i16::try_from(quarter.0).unwrap(), row * i16::try_from(quarter.1).unwrap())
     };
     // Both macros are each object's frames, so that a frame change is a new drawing.
-    let all: Vec<Object> = (1..=1000)
+    let all: Vec<Object> = (1..=u16::try_from(naplps::limits::MOST_HELD_OBJECTS).unwrap())
         .map(|number| Object {
             frames: vec![MACRO, SECOND_MACRO],
             ..macro_object(number, MACRO, 1, corner(number), quarter)
         })
         .collect();
-    let fitting = (1..=all.len())
-        .take_while(|count| {
-            naplps::limits::object_state_bytes(all[..*count].iter()) <= naplps::limits::MAX_OBJECT_STATE_BYTES
-        })
-        .count();
+    let fitting = most_that_fit(&all);
     let objects = &all[..fitting];
     terminal.set_objects(objects).unwrap();
     let budget = Duration::from_nanos(MAX_COMPOSE_WORK * 100) * if cfg!(debug_assertions) { 15 } else { 1 };
@@ -469,6 +461,40 @@ fn small_objects_moving_far_apart_cost_what_they_changed() {
     assert!(presented == recomposed, "composing by damage shows what composing whole shows");
 }
 
+/// DEC-8338: every object a composing draws by its macro pays for running the macro, however
+/// little it draws, so that many small objects stop where the compose work stops a few heavy
+/// ones. A thousand sprites of 16 by 16 dots, each a small filled rectangle, composed whole:
+/// the composing's work holds a [`MACRO_OBJECT_WORK`] for each beside its pixels. Before, it held
+/// only the pixels, 73 units a sprite, and a page of many thousands of them took several times
+/// longer than the work bound's own fills.
+#[test]
+fn every_object_drawn_by_its_macro_pays_for_running_it() {
+    /// The sprites composed.
+    const SPRITES: u16 = 1000;
+    let mut stream = vec![SO, DEF_MACRO, MACRO, SO, POINT_SET];
+    stream.extend(pair(0, 0));
+    stream.push(RECT_FILLED);
+    stream.extend(pair(4, 4));
+    stream.push(END);
+    let mut canvas = receiver_canvas();
+    let mut terminal = Terminal::new(PALETTE_BITS);
+    terminal.feed(&mut canvas, &stream);
+    terminal.finish(&mut canvas);
+    let sprites: Vec<Object> = (1..=SPRITES)
+        .map(|number| {
+            let place = i16::try_from(number).unwrap();
+            macro_object(number, MACRO, 2, (place * 17 % 944, place * 17 / 944 * 7), (16, 16))
+        })
+        .collect();
+    terminal.set_objects(&sprites).unwrap();
+    let mut presented = receiver_canvas();
+    terminal.compose(&canvas, &mut presented).unwrap();
+    let (work, stopped) = terminal.compose_work();
+    assert!(!stopped, "a thousand sprites are within the compose work");
+    println!("{SPRITES} sprites composed for {work} units");
+    assert!(work >= u64::from(SPRITES) * MACRO_OBJECT_WORK, "{work} units for {SPRITES} sprites");
+}
+
 /// A receiver's terminal: the repository's stroke font and a stand-in for each provided set, of
 /// the engine's 12 by 20 cell. A provided set's character costs the pixels of its field
 /// whatever its glyph, so the stand-ins cost what the real sets do.
@@ -591,4 +617,15 @@ fn the_corpus_draws_within_the_work_allowance() {
     let mut folders = vec![reference, PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/../../samples"))];
     folders.extend(std::env::var_os("NAPLPS_EXTRA_PAGES_DIR").map(PathBuf::from));
     within_the_allowance(&folders, 3);
+}
+
+/// How many of the first of `objects` [`MAX_OBJECT_STATE_BYTES`] holds, found by halving, since
+/// what a prefix holds grows with it; `objects` must be more than fit.
+fn most_that_fit(objects: &[Object]) -> usize {
+    let counts: Vec<usize> = (0..=objects.len()).collect();
+    let fitting = counts.partition_point(|count| {
+        naplps::limits::object_state_bytes(objects[..*count].iter()) <= naplps::limits::MAX_OBJECT_STATE_BYTES
+    }) - 1;
+    assert!(fitting < objects.len(), "more objects than fit are given");
+    fitting
 }

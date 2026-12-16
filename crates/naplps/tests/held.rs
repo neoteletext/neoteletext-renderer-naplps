@@ -14,8 +14,8 @@ mod common;
 use common::{DEF_DRCS, DEF_MACRO, DEF_TEXTURE, END, FILL, FIRST_TEXTURE, POLYGON_FILLED, SO, WAIT, heaviest};
 use naplps::limits::{
     ALLOCATION_OVERHEAD_BYTES, DEFINABLE_CODES, MASK_BYTES, MASK_SIDE, MAX_ALL_MACRO_BYTES, MAX_HELD_BYTES,
-    MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, MAX_PDI_BYTES, MAX_TITLE_BYTES, RECEIVER_CANVAS_HEIGHT,
-    RECEIVER_CANVAS_WIDTH, TEXTURE_MASKS, object_state_bytes,
+    MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, MAX_PDI_BYTES, MAX_TITLE_BYTES, MOST_HELD_OBJECTS,
+    RECEIVER_CANVAS_HEIGHT, RECEIVER_CANVAS_WIDTH, TEXTURE_MASKS, object_state_bytes,
 };
 use naplps::palette::MAX_BITS;
 use std::path::{Path, PathBuf};
@@ -73,11 +73,19 @@ fn largest_object(number: u16) -> Object {
 
 /// As many objects of [`largest_object`]'s size as [`MAX_OBJECT_STATE_BYTES`] holds.
 fn largest_objects() -> Vec<Object> {
-    let objects: Vec<Object> = (1..=1000).map(largest_object).collect();
-    let fitting = (1..=objects.len())
-        .take_while(|count| object_state_bytes(objects[..*count].iter()) <= MAX_OBJECT_STATE_BYTES)
-        .count();
+    let objects: Vec<Object> = (1..=u16::try_from(MOST_HELD_OBJECTS).unwrap()).map(largest_object).collect();
+    let fitting = most_that_fit(&objects);
     objects[..fitting].to_vec()
+}
+
+/// How many of the first of `objects` [`MAX_OBJECT_STATE_BYTES`] holds, found by halving, since
+/// what a prefix holds grows with it; `objects` must be more than fit.
+fn most_that_fit(objects: &[Object]) -> usize {
+    let counts: Vec<usize> = (0..=objects.len()).collect();
+    let fitting =
+        counts.partition_point(|count| object_state_bytes(objects[..*count].iter()) <= MAX_OBJECT_STATE_BYTES) - 1;
+    assert!(fitting < objects.len(), "more objects than fit are given");
+    fitting
 }
 
 #[test]

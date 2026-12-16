@@ -14,8 +14,8 @@ use alloc::vec::Vec;
 use super::object_cache::{Key, ObjectCache};
 use super::{FIRST_CODE, Terminal};
 use crate::limits::{
-    DAMAGE_AREAS, LAYERS, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES, MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT,
-    RASTER_WIDTH, object_parts_bytes, object_state_bytes, objects_held_bytes,
+    DAMAGE_AREAS, LAYERS, MACRO_OBJECT_WORK, MAX_COMPOSE_WORK, MAX_LABEL_BYTES, MAX_OBJECT_FRAMES,
+    MAX_OBJECT_STATE_BYTES, RASTER_HEIGHT, RASTER_WIDTH, object_parts_bytes, object_state_bytes, objects_held_bytes,
 };
 use crate::surface::{Canvas, Rect, UnitScreenView, Window, join, raster_dot, raster_shift};
 use crate::work::Work;
@@ -790,10 +790,14 @@ impl Terminal {
     /// presentation state (ANIM-11): the state a terminal powers up in, which is the state
     /// after a RESET of every attribute (section 5.3.2.9), sharing the stream's macros, DRCS
     /// characters, textures, font and colour map and changing none of them. Its drawing is
-    /// paid for from `work`.
+    /// paid for from `work`, with [`MACRO_OBJECT_WORK`] besides.
     fn draw_macro(&mut self, window: &mut Window<'_>, code: u8, work: &mut Work) {
         let index = code.wrapping_sub(FIRST_CODE);
         let Some(Some(_)) = self.macros.get(usize::from(index)) else { return };
+        // What running a macro costs however little it draws (DEC-8338).
+        if !work.spend(MACRO_OBJECT_WORK) {
+            return;
+        }
         let mut state = Self::new(self.palette.bits());
         state.in_object = true;
         self.exchange_definitions(&mut state);
