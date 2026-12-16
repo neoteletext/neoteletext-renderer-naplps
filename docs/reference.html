@@ -579,7 +579,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <tbody>
 <tr>
 <td>b6 b5</td>
-<td>Cursor style: underscore, block, cross-hair, custom. <strong>Here:</strong> recorded only.</td>
+<td>Cursor style: underscore, block, cross-hair, custom. <strong>Here:</strong> no cursor symbol is drawn, since a page takes no input. The style sets where the drawing point stands against the cursor when b4 b3 tie them together (section 5.3.2.3.7): at the lower left corner of the character field for the underscore and block cursors, and at its centre for the cross-hair and custom cursors.</td>
 </tr>
 <tr>
 <td>b4 b3</td>
@@ -1087,7 +1087,7 @@ byte 3: G0 R1 B0 G0 R1 B0 = 010010 -&gt; 52
 <p><code>DEF TEXTURE</code>, a byte <code>41</code>-<code>44</code> naming pattern A to D, drawing, <code>END</code>. The drawing is recorded like a DRCS character, in a bitmap shaped like the <strong>mask size</strong> (TEXTURE's second operand) at the time. TEXTURE fill patterns 4 to 7 then fill with A to D, repeating at the mask size across the screen from the origin, so that adjoining shapes filled with one pattern line up. Clear pels of the pattern leave what was there (mode 2: the background colour).</p>
 <h2 id="the-display">The display</h2>
 <ul>
-<li>The unit screen is 1 by 1 with (0, 0) at the lower left. A 4:3 display shows y from 0 to <strong>25/32</strong>. <strong>Here:</strong> this is measured from PP3, whose 480 lines show exactly 20 rows of 5/128; the canvas's full width is x from 0 to 1 and its full height is y from 0 to 25/32, whatever its shape.</li>
+<li>The unit screen is 1 by 1 with (0, 0) at the lower left. A 4:3 display shows y from 0 to <strong>25/32</strong>. <strong>Here:</strong> the canvas's full width is x from 0 to 1, and how far up it shows is its view (DEC-7716). NeoTeletext's view, which the receiver's canvas and the validator take (<code>UnitScreenView::NEOTELETEXT</code>), shows y from 0 to <strong>9/16</strong>, so that units are square on the 960 by 540 raster. PP3's view (<code>UnitScreenView::PP3</code>) shows y from 0 to 25/32, measured from PP3, whose 480 lines show exactly 20 rows of 5/128; <code>naplps-render</code> takes it for a bare canvas, given <code>--width</code>, <code>--height</code> or <code>--border</code>.</li>
 <li><strong>Here:</strong> coordinates are rounded to the nearest pixel. Filled shapes are also stroked along their edges with the pel, so a fill reaches as far as an outline of the same shape would.</li>
 <li>The power-up state: sets and shifts as <a href="#the-code-table">above</a>; default DOMAIN; colour mode 0 drawing in white on the default map; default text; cursor at home; drawing point at (0, 0).</li>
 </ul>
