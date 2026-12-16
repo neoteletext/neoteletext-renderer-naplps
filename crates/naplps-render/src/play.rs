@@ -40,9 +40,9 @@ pub enum Operation {
     /// `order <n> <layer|keep> <order>`.
     Order { layer: Option<u8>, order: i8 },
     /// `frame <n> <f>`; also stops a cycle.
-    Frame(u8),
+    Frame(u16),
     /// `cycle <n> <first> <last> <period> [once]`.
-    Cycle { first: u8, last: u8, period: u32, once: bool },
+    Cycle { first: u16, last: u16, period: u32, once: bool },
     /// `stop_cycle <n>`.
     StopCycle,
     /// `reset <n>`.
@@ -141,11 +141,11 @@ fn step(line: &str) -> Result<Step, String> {
         }
         "frame" => {
             exactly(&fields, 4)?;
-            Operation::Frame(at_most(field::<u8>(&fields, 3, "the frame")?, MAX_FRAME_NUMBER, "the frame")?)
+            Operation::Frame(at_most(field::<u16>(&fields, 3, "the frame")?, MAX_FRAME_NUMBER, "the frame")?)
         }
         "cycle" => {
-            let first: u8 = field(&fields, 3, "the first frame")?;
-            let last = at_most(field::<u8>(&fields, 4, "the last frame")?, MAX_FRAME_NUMBER, "the last frame")?;
+            let first: u16 = field(&fields, 3, "the first frame")?;
+            let last = at_most(field::<u16>(&fields, 4, "the last frame")?, MAX_FRAME_NUMBER, "the last frame")?;
             let period = at_most(field::<u32>(&fields, 5, "the period")?, MAX_PERIOD, "the period")?;
             if first > last || period == 0 {
                 return Err(format!("a cycle needs first <= last and a period of 1 to {MAX_PERIOD} ticks"));
@@ -277,8 +277,8 @@ pub fn objects(text: &str) -> Result<Vec<Object>, String> {
 #[derive(Clone, Copy, Debug)]
 struct Cycle {
     number: u16,
-    first: u8,
-    last: u8,
+    first: u16,
+    last: u16,
     period: u32,
     once: bool,
     /// The tick the cycle started: the tick after its operation ran.
@@ -287,15 +287,15 @@ struct Cycle {
 
 impl Cycle {
     /// The frame at `tick`, and whether a `once` cycle has reached its last frame.
-    fn frame(&self, tick: u32) -> (u8, bool) {
+    fn frame(&self, tick: u32) -> (u16, bool) {
         let steps = tick.saturating_sub(self.start).checked_div(self.period).unwrap_or(0);
         let count = u32::from(self.last.saturating_sub(self.first)).saturating_add(1);
         if self.once {
             let frame = u32::from(self.first).saturating_add(steps).min(u32::from(self.last));
-            (u8::try_from(frame).unwrap_or(self.last), frame == u32::from(self.last))
+            (u16::try_from(frame).unwrap_or(self.last), frame == u32::from(self.last))
         } else {
             let frame = u32::from(self.first).saturating_add(steps.checked_rem(count).unwrap_or(0));
-            (u8::try_from(frame).unwrap_or(self.last), false)
+            (u16::try_from(frame).unwrap_or(self.last), false)
         }
     }
 }
@@ -421,12 +421,12 @@ mod tests {
     fn a_script_refuses_what_anim_6_does_not_allow() {
         for line in [
             "0 look 1 4",
-            "0 frame 1 256",
+            "0 frame 1 65536",
             "0 order 1 4 0",
             "0 cycle 1 3 2 6",
             "0 cycle 1 0 3 0",
             "0 cycle 1 0 3 65536",
-            "0 cycle 1 0 256 6",
+            "0 cycle 1 0 65536 6",
             "0 move 1 5",
             "0 move 1 5 5 sideways",
             "0 show 0",
@@ -443,13 +443,13 @@ mod tests {
     }
 
     #[test]
-    fn a_frame_is_the_byte_the_state_holds() {
-        // ANIM-6's frame number is one byte (DEC-7745): frames 16 to 255 are read.
-        let steps = script("0 frame 1 255\n1 cycle 1 16 255 6\n").unwrap();
+    fn a_frame_is_the_two_bytes_the_state_holds() {
+        // ANIM-6's frame number is two bytes (DEC-8346 item 1): frames 16 to 65,535 are read.
+        let steps = script("0 frame 1 65535\n1 cycle 1 256 65535 6\n").unwrap();
         let operations: Vec<Operation> = steps.iter().map(|step| step.operation).collect();
         assert_eq!(
             operations,
-            vec![Operation::Frame(255), Operation::Cycle { first: 16, last: 255, period: 6, once: false }]
+            vec![Operation::Frame(65_535), Operation::Cycle { first: 256, last: 65_535, period: 6, once: false }]
         );
     }
 
@@ -477,10 +477,10 @@ mod tests {
     fn a_cycle_follows_the_formulas_of_anim_14() {
         // first + ((t - s) / p) mod c, and with once min(first + (t - s) / p, last).
         let cycle = Cycle { number: 1, first: 2, last: 4, period: 3, once: false, start: 10 };
-        let frames: Vec<u8> = (10..22).map(|tick| cycle.frame(tick).0).collect();
+        let frames: Vec<u16> = (10..22).map(|tick| cycle.frame(tick).0).collect();
         assert_eq!(frames, vec![2, 2, 2, 3, 3, 3, 4, 4, 4, 2, 2, 2]);
         let once = Cycle { once: true, ..cycle };
-        let frames: Vec<(u8, bool)> = (10..20).step_by(3).map(|tick| once.frame(tick)).collect();
+        let frames: Vec<(u16, bool)> = (10..20).step_by(3).map(|tick| once.frame(tick)).collect();
         assert_eq!(frames, vec![(2, false), (3, false), (4, true), (4, true)]);
     }
 

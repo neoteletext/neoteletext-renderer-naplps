@@ -95,7 +95,7 @@ fn state(text: &str) -> Option<Animation> {
         }),
         layer: Some(parts[2].parse::<u8>().unwrap()).filter(|layer| *layer != u8::MAX),
         order: optional(parts[3]).map(|order| i8::try_from(order).unwrap()),
-        frame: optional(parts[4]).map(|frame| u8::try_from(frame).unwrap()),
+        frame: optional(parts[4]).map(|frame| u16::try_from(frame).unwrap()),
         look: match parts[6] {
             "Hover" => Look::Hover,
             "Pressed" => Look::Pressed,

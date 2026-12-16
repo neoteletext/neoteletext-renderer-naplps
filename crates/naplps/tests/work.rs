@@ -302,7 +302,7 @@ fn objects_changing_at_every_composing_defeat_the_cache_within_the_bounds() {
     /// The fills each macro holds.
     const FILLS: usize = 4;
     /// The composings measured.
-    const COMPOSINGS: u8 = 6;
+    const COMPOSINGS: u16 = 6;
     let mut stream = vec![SO];
     for name in [MACRO, SECOND_MACRO] {
         stream.extend([DEF_MACRO, name, SO]);
