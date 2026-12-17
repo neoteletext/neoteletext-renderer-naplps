@@ -583,6 +583,10 @@ const RECORD_MOST_HELD_CARRIED: usize = OBJECTS_RECORD_MAX_BODY_BYTES
 const _: () = assert!(
     RECORD_MOST_HELD_CARRIED <= 2 * RECORD_MOST_HELD_OBJECTS && RECORD_MOST_HELD_CARRIED >= RECORD_MOST_HELD_OBJECTS
 );
+// The record of 303 objects is the largest where an object has its 64-bit size; with the smaller
+// objects of a 32-bit target (armv7) another count holds the most, which
+// `largest_objects_record_bytes` finds there, still within MAX_OBJECT_STATE_BYTES (below).
+#[cfg(target_pointer_width = "64")]
 const _: () = assert!(
     OBJECTS_RECORD_STATE_BYTES
         == objects_held_bytes(

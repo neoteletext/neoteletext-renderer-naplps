@@ -584,7 +584,12 @@ fn the_object_bytes_admit_the_largest_record() {
     // DEC-8009, REQ-6531: OBJECTS_RECORD_STATE_BYTES is what the largest NAPLPS_OBJECTS record
     // makes the renderer hold, states and looks included, and MAX_OBJECT_STATE_BYTES admits it.
     let largest = largest_record();
-    assert_eq!(object_state_bytes(largest.iter()), OBJECTS_RECORD_STATE_BYTES);
+    // The largest where an object has its 64-bit size; on a 32-bit target it is within the bound.
+    if cfg!(target_pointer_width = "64") {
+        assert_eq!(object_state_bytes(largest.iter()), OBJECTS_RECORD_STATE_BYTES);
+    } else {
+        assert!(object_state_bytes(largest.iter()) <= OBJECTS_RECORD_STATE_BYTES);
+    }
     let mut terminal = Terminal::new(4);
     assert_eq!(terminal.set_objects(&largest), Ok(()));
     for number in 1..=RECORD_MOST_HELD_OBJECTS {
